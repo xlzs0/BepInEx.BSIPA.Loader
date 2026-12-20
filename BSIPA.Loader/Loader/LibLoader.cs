@@ -1,10 +1,13 @@
-﻿using System;
+﻿#nullable enable
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
+using System.Linq;
 using IPA.Logging;
-using IPA.Utilities;
 using Mono.Cecil;
+using IPA.Utilities;
+using IPA.Loader.Loader;
 
 namespace IPA.Loader
 {
@@ -17,22 +20,19 @@ namespace IPA.Loader
         {
             LibLoader.SetupAssemblyFilenames();
 
-			if (name.Name == CurrentAssemblyName || name.Name == "IPA.Loader")
-			{
+            if (name.Name == CurrentAssemblyName || name.Name == "IPA.Loader" || name.Name == "BSIPA")
                 return AssemblyDefinition.ReadAssembly(CurrentAssemblyPath, parameters);
-			}
 
-            if (LibLoader.FilenameLocations.TryGetValue($"{name.Name}.dll", out var path))
+            if (LibLoader.FilenameLocations.TryGetValue($"{name.Name}.dll", out var assemblyInfo))
             {
-                if (File.Exists(path))
-                    return AssemblyDefinition.ReadAssembly(path, parameters);
+                if (File.Exists(assemblyInfo.Path))
+                    return AssemblyDefinition.ReadAssembly(assemblyInfo.Path, parameters);
             }
-            else if (LibLoader.FilenameLocations.TryGetValue($"{name.Name}.{name.Version}.dll", out path))
+            else if (LibLoader.FilenameLocations.TryGetValue($"{name.Name}.{name.Version}.dll", out assemblyInfo))
             {
-                if (File.Exists(path))
-                    return AssemblyDefinition.ReadAssembly(path, parameters);
+                if (File.Exists(assemblyInfo.Path))
+                    return AssemblyDefinition.ReadAssembly(assemblyInfo.Path, parameters);
             }
-
 
             return base.Resolve(name, parameters);
         }
@@ -42,7 +42,7 @@ namespace IPA.Loader
     {
         internal static string LibraryPath => UnityGame.LibraryPath;
         internal static string NativeLibraryPath => UnityGame.NativeLibraryPath;
-        internal static Dictionary<string, string> FilenameLocations;
+        internal static Dictionary<string, (string Path, Version Version)> FilenameLocations = null!;
 
         internal static void Configure()
         {
@@ -55,88 +55,113 @@ namespace IPA.Loader
         {
             if (FilenameLocations == null || force)
             {
-                FilenameLocations = new Dictionary<string, string>();
+                FilenameLocations = [];
 
-                foreach (var fn in TraverseTree(LibraryPath, s => s != NativeLibraryPath))
-                    if (FilenameLocations.ContainsKey(fn.Name))
-                        Log(Logger.Level.Critical, $"Multiple instances of {fn.Name} exist in Libs! Ignoring {fn.FullName}");
-                    else FilenameLocations.Add(fn.Name, fn.FullName);
+                var files = TraverseTree(Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location)!)
+                    .Concat(TraverseTree(LibraryPath, s => s != NativeLibraryPath))
+                    .Concat(TraverseTree(UnityGame.PluginsPath));
+
+                foreach (var fileInfo in files)
+                {
+                    if (!fileInfo.Extension.Equals(".dll", StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+
+                    try
+                    {
+                        var assemblyName = AssemblyName.GetAssemblyName(fileInfo.FullName);
+                        if (!FilenameLocations.TryGetValue(fileInfo.Name, out var assemblyInfo) || assemblyName.Version > assemblyInfo.Version)
+                        {
+                            FilenameLocations[fileInfo.Name] = (fileInfo.FullName, assemblyName.Version);
+                        }
+                        else
+                        {
+                            Logger.LibLoader.Notice($"Multiple instances of {fileInfo.Name} exist! Ignoring {fileInfo.FullName}");
+                        }
+                    }
+                    catch (BadImageFormatException) { }
+                }
+
+                static void AddDirectoryToPath(string path)
+                {
+                    Environment.SetEnvironmentVariable("Path", path + Path.PathSeparator + Environment.GetEnvironmentVariable("Path"));
+                }
+
+                if (Directory.Exists(NativeLibraryPath))
+                {
+                    AddDirectoryToPath(NativeLibraryPath);
+                    _ = TraverseTree(NativeLibraryPath, dir =>
+                    { // this is a terrible hack for iterating directories
+                        AddDirectoryToPath(dir); return true;
+                    }).All(f => true); // force it to iterate all
+                }
             }
         }
 
-        public static Assembly AssemblyLibLoader(object source, ResolveEventArgs e)
+        public static Assembly? AssemblyLibLoader(object source, ResolveEventArgs e)
         {
             var asmName = new AssemblyName(e.Name);
             return LoadLibrary(asmName);
         }
 
-        internal static Assembly LoadLibrary(AssemblyName asmName)
+        internal static Assembly? LoadLibrary(AssemblyName asmName)
         {
-            Log(Logger.Level.Debug, $"Resolving library {asmName}");
+            if (asmName.Name == "BeatSaber.VisualTests.PlayTests")
+            {
+                return null;
+            }
+
+            Logger.LibLoader.Debug($"Resolving library {asmName}");
 
             SetupAssemblyFilenames();
 
             var testFile = $"{asmName.Name}.dll";
-            Log(Logger.Level.Debug, $"Looking for file {asmName.Name}.dll");
+            Logger.LibLoader.Debug($"Looking for file {asmName.Name}.dll");
 
-			if (asmName.Name == "IPA.Loader")
-			{
-				Log(Logger.Level.Debug, "Resolved to self");
-                return typeof(BSIPALoaderPlugin).Assembly;
-			}
-
-            if (FilenameLocations.TryGetValue(testFile, out var path))
+            if (asmName.Name == "IPA.Loader")
             {
-                Log(Logger.Level.Debug, $"Found file {testFile} as {path}");
-                if (File.Exists(path))
-                    return Assembly.LoadFrom(path);
-
-                Log(Logger.Level.Critical, $"but {path} no longer exists!");
-            }
-            else if (FilenameLocations.TryGetValue(testFile = $"{asmName.Name}.{asmName.Version}.dll", out path))
-            {
-                Log(Logger.Level.Debug, $"Found file {testFile} as {path}");
-                Log(Logger.Level.Warning, $"File {testFile} should be renamed to just {asmName.Name}.dll");
-                if (File.Exists(path))
-                    return Assembly.LoadFrom(path);
-
-                Log(Logger.Level.Critical, $"but {path} no longer exists!");
+                return typeof(BepInPlugin).Assembly;
             }
 
-            Log(Logger.Level.Critical, $"No library {asmName} found");
+            if (FilenameLocations.TryGetValue(testFile, out var assemblyInfo))
+            {
+                Logger.LibLoader.Debug($"Found file {testFile} as {assemblyInfo.Path}");
+                return LoadSafe(assemblyInfo.Path);
+            }
+            else if (FilenameLocations.TryGetValue(testFile = $"{asmName.Name}.{asmName.Version}.dll", out assemblyInfo))
+            {
+                Logger.LibLoader.Debug($"Found file {testFile} as {assemblyInfo.Path}");
+                Logger.LibLoader.Warn($"File {testFile} should be renamed to just {asmName.Name}.dll");
+                return LoadSafe(assemblyInfo.Path);
+            }
+
+            Logger.LibLoader.Critical($"No library {asmName} found");
 
             return null;
         }
 
-        internal static void Log(Logger.Level lvl, string message)
-        { // multiple proxy methods to delay loading of assemblies until it's done
-            if (Logger.LogCreated)
-                AssemblyLibLoaderCallLogger(lvl, message);
-            else
-                if (((byte)lvl & (byte)StandardLogger.PrintFilter) != 0)
-                    Console.WriteLine($"[{lvl}] {message}");
-        }
-        internal static void Log(Logger.Level lvl, Exception message)
-        { // multiple proxy methods to delay loading of assemblies until it's done
-            if (Logger.LogCreated)
-                AssemblyLibLoaderCallLogger(lvl, message);
-            else
-                if (((byte)lvl & (byte)StandardLogger.PrintFilter) != 0)
-                Console.WriteLine($"[{lvl}] {message}");
+        private static Assembly? LoadSafe(string path)
+        {
+            if (!File.Exists(path))
+            {
+                Logger.LibLoader.Critical($"{path} no longer exists!");
+                return null;
+            }
+
+            return Assembly.LoadFrom(path);
         }
 
-        private static void AssemblyLibLoaderCallLogger(Logger.Level lvl, string message) => Logger.libLoader.Log(lvl, message);
-        private static void AssemblyLibLoaderCallLogger(Logger.Level lvl, Exception message) => Logger.libLoader.Log(lvl, message);
 
         // https://docs.microsoft.com/en-us/dotnet/csharp/programming-guide/file-system/how-to-iterate-through-a-directory-tree
-        private static IEnumerable<FileInfo> TraverseTree(string root, Func<string, bool> dirValidator = null)
+        private static IEnumerable<FileInfo> TraverseTree(string root, Func<string, bool>? dirValidator = null)
         {
-            if (dirValidator == null) dirValidator = s => true;
+            dirValidator ??= s => true;
 
-            Stack<string> dirs = new Stack<string>(32);
+            var dirs = new Stack<string>(32);
 
             if (!Directory.Exists(root))
-                throw new ArgumentException();
+                throw new ArgumentException("Directory does not exist", nameof(root));
             dirs.Push(root);
 
             while (dirs.Count > 0)
@@ -161,7 +186,7 @@ namespace IPA.Loader
                 { continue; }
                 catch (DirectoryNotFoundException)
                 { continue; }
-                
+
                 foreach (string str in subDirs)
                     if (dirValidator(str)) dirs.Push(str);
 

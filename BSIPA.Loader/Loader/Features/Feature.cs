@@ -1,9 +1,7 @@
-﻿using System;
+﻿#nullable enable
+using Newtonsoft.Json.Linq;
+using System;
 using System.Collections.Generic;
-using System.Text;
-#if NET3
-using Net3_Proxy;
-#endif
 
 namespace IPA.Loader.Features
 {
@@ -16,52 +14,30 @@ namespace IPA.Loader.Features
     public abstract class Feature
     {
         /// <summary>
-        /// Initializes the feature with the parameters provided in the definition.
-        ///
-        /// Note: When no parenthesis are provided, <paramref name="parameters"/> is an empty array.
+        /// Initializes the feature with the data provided in the definition.
         /// </summary>
         /// <remarks>
-        /// This gets called BEFORE *your* `Init` method.
-        /// 
-        /// Returning <see langword="false" /> does *not* prevent the plugin from being loaded. It simply prevents the feature from being used.
+        /// <para>This gets called AFTER your <c>Init</c> method, but BEFORE the target's <c>Init</c> method. If it is applied to the defining plugin, <c>BeforeInit</c> is not called.</para>
+        /// <para>Returning <see langword="false" /> does <i>not</i> prevent the plugin from being loaded. It simply prevents the feature from being used.</para>
         /// </remarks>
         /// <param name="meta">the metadata of the plugin that is being prepared</param>
-        /// <param name="parameters">the parameters passed to the feature definition, or null</param>
+        /// <param name="featureData">the data provided with the feature</param>
         /// <returns><see langword="true"/> if the feature is valid for the plugin, <see langword="false"/> otherwise</returns>
-        public abstract bool Initialize(PluginMetadata meta, string[] parameters);
-
-        /// <summary>
-        /// Evaluates the Feature for use in conditional meta-Features. This should be re-calculated on every call, unless it can be proven to not change.
-        ///
-        /// This will be called on every feature that returns <see langword="true" /> from <see cref="Initialize"/>
-        /// </summary>
-        /// <returns>the truthiness of the Feature.</returns>
-        public virtual bool Evaluate() => true;
+        protected abstract bool Initialize(PluginMetadata meta, JObject featureData);
 
         /// <summary>
         /// The message to be logged when the feature is not valid for a plugin.
-        /// This should also be set whenever either <see cref="BeforeLoad"/> or <see cref="BeforeInit"/> returns false.
+        /// This should also be set whenever either <see cref="BeforeInit"/> returns false.
         /// </summary>
         /// <value>the message to show when the feature is marked invalid</value>
-        public virtual string InvalidMessage { get; protected set; }
-
-        /// <summary>
-        /// Called before a plugin is loaded. This should never throw an exception. An exception will abort the loading of the plugin with an error.
-        /// </summary>
-        /// <remarks>
-        /// The assembly will still be loaded, but the plugin will not be constructed if this returns <see langword="false" />.
-        /// Any features it defines, for example, will still be loaded.
-        /// </remarks>
-        /// <param name="plugin">the plugin about to be loaded</param>
-        /// <returns>whether or not the plugin should be loaded</returns>
-        public virtual bool BeforeLoad(PluginMetadata plugin) => true;
+        public virtual string? InvalidMessage { get; protected set; }
 
         /// <summary>
         /// Called before a plugin's `Init` method is called. This will not be called if there is no `Init` method. This should never throw an exception. An exception will abort the loading of the plugin with an error.
         /// </summary>
         /// <param name="plugin">the plugin to be initialized</param>
         /// <returns>whether or not to call the Init method</returns>
-        public virtual bool BeforeInit(PluginMetadata plugin) => true;
+        public virtual void BeforeInit(PluginMetadata plugin) { }
 
         /// <summary>
         /// Called after a plugin has been fully initialized, whether or not there is an `Init` method. This should never throw an exception.
@@ -77,16 +53,10 @@ namespace IPA.Loader.Features
         public virtual void AfterInit(PluginMetadata plugin) { }
 
         /// <summary>
-        /// Ensures a plugin's assembly is loaded. Do not use unless you need to.
+        /// Called after a plugin with this feature appplied is disabled.
         /// </summary>
-        /// <param name="plugin">the plugin to ensure is loaded.</param>
-        protected void RequireLoaded(PluginMetadata plugin) => PluginLoader.Load(plugin);
-
-        /// <summary>
-        /// Defines whether or not this feature will be accessible from the plugin metadata once loaded.
-        /// </summary>
-        /// <value><see langword="true"/> if this <see cref="Feature"/> will be stored on the plugin metadata, <see langword="false"/> otherwise</value>
-        protected internal virtual bool StoreOnPlugin => true;
+        /// <param name="plugin">the plugin that was disabled</param>
+        public virtual void AfterDisable(PluginMetadata plugin) { }
 
         // TODO: rework features to take arguments as JSON objects
 
@@ -97,129 +67,98 @@ namespace IPA.Loader.Features
 
         internal static void Reset()
         {
-            featureTypes = new Dictionary<string, Type>
+            featureTypes = new()
             {
-                { "define-feature", typeof(DefineFeature) }
+                { "IPA.DefineFeature", typeof(DefineFeature) }
+            };
+            featureDelcarers = new()
+            {
+                { "IPA.DefineFeature", null }
             };
         }
 
-        private static Dictionary<string, Type> featureTypes;
+        private static Dictionary<string, Type> featureTypes = null!;
+        private static Dictionary<string, PluginMetadata?> featureDelcarers = null!;
 
         internal static bool HasFeature(string name) => featureTypes.ContainsKey(name);
 
-        internal static bool RegisterFeature(string name, Type type)
+        internal static bool PreregisterFeature(PluginMetadata defining, string name)
+        {
+            if (featureDelcarers.ContainsKey(name)) return false;
+            featureDelcarers.Add(name, defining);
+            return true;
+        }
+
+        internal static bool RegisterFeature(PluginMetadata definingPlugin, string name, Type type)
         {
             if (!typeof(Feature).IsAssignableFrom(type))
                 throw new ArgumentException($"Feature type not subclass of {nameof(Feature)}", nameof(type));
+
             if (featureTypes.ContainsKey(name)) return false;
+
+            if (featureDelcarers.TryGetValue(name, out var declarer))
+            {
+                if (definingPlugin != declarer)
+                    return false;
+            }
+            else
+            {
+                featureDelcarers.Add(name, definingPlugin);
+            }
+
             featureTypes.Add(name, type);
             return true;
         }
 
-        internal struct FeatureParse
+        private class EmptyFeature : Feature
         {
-            public readonly string Name;
-            public readonly string[] Parameters;
-
-            public FeatureParse(string name, string[] parameters)
+            protected override bool Initialize(PluginMetadata meta, JObject featureData)
             {
-                Name = name;
-                Parameters = parameters;
+                throw new NotImplementedException();
             }
         }
 
-        // returns false with both outs null for no such feature
-        internal static bool TryParseFeature(string featureString, PluginMetadata plugin,
-            out Feature feature, out Exception failException, out bool featureValid, out FeatureParse parsed,
-            FeatureParse? preParsed = null)
+        internal string FeatureName = null!;
+
+        internal class Instance(PluginMetadata appliedTo, string name, JObject data)
         {
-            failException = null;
-            feature = null;
-            featureValid = false;
+            public readonly PluginMetadata AppliedTo = appliedTo;
+            public readonly string Name = name;
+            public readonly JObject Data = data;
 
-            if (preParsed == null)
+            private Type? type = null;
+
+            public bool TryGetDefiningPlugin(out PluginMetadata? plugin)
             {
-                var builder = new StringBuilder();
-                string name = null;
-                var parameters = new List<string>();
+                return featureDelcarers.TryGetValue(Name, out plugin);
+            }
 
-                bool escape = false;
-                int parens = 0;
-                bool removeWhitespace = true;
-                foreach (var chr in featureString)
+            // returns whether or not Initialize returned true, feature is always set when the thing exists
+            public bool TryCreate(out Feature feature)
+            {
+                if (type == null)
                 {
-                    if (escape)
+                    if (!featureTypes.TryGetValue(Name, out type))
                     {
-                        builder.Append(chr);
-                        escape = false;
-                    }
-                    else
-                    {
-                        switch (chr)
-                        {
-                            case '\\':
-                                escape = true;
-                                break;
-                            case '(':
-                                parens++;
-                                if (parens != 1) goto default;
-                                removeWhitespace = true;
-                                name = builder.ToString();
-                                builder.Clear();
-                                break;
-                            case ')':
-                                parens--;
-                                if (parens != 0) goto default;
-                                goto case ',';
-                            case ',':
-                                if (parens > 1) goto default;
-                                parameters.Add(builder.ToString());
-                                builder.Clear();
-                                removeWhitespace = true;
-                                break;
-                            default:
-                                if (removeWhitespace && !char.IsWhiteSpace(chr))
-                                    removeWhitespace = false;
-                                if (!removeWhitespace)
-                                    builder.Append(chr);
-                                break;
-                        }
+                        feature = new EmptyFeature() { InvalidMessage = "No such feature type found", FeatureName = Name };
+                        return false;
                     }
                 }
 
-                if (name == null)
-                    name = builder.ToString();
-
-                parsed = new FeatureParse(name, parameters.ToArray());
-
-                if (parens != 0)
+                bool result;
+                try
                 {
-                    failException = new Exception("Malformed feature definition");
-                    return false;
+                    feature = (Feature)Activator.CreateInstance(type);
+                    feature.FeatureName = Name;
+
+                    result = feature.Initialize(AppliedTo, Data);
                 }
-            }
-            else
-                parsed = preParsed.Value;
-
-            if (!featureTypes.TryGetValue(parsed.Name, out var featureType))
-                return false;
-
-            try
-            {
-                if (!(Activator.CreateInstance(featureType) is Feature aFeature))
+                catch (Exception e)
                 {
-                    failException = new InvalidCastException("Feature type not a subtype of Feature");
-                    return false;
+                    result = false;
+                    feature = new EmptyFeature() { InvalidMessage = e.ToString(), FeatureName = Name };
                 }
-
-                featureValid = aFeature.Initialize(plugin, parsed.Parameters);
-                feature = aFeature;
-                return true;
-            }
-            catch (Exception e)
-            {
-                failException = e;
-                return false;
+                return result;
             }
         }
     }

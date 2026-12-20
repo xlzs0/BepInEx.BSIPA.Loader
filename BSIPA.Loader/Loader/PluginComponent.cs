@@ -2,18 +2,13 @@
 using IPA.Loader.Composite;
 using IPA.Utilities;
 using IPA.Utilities.Async;
-using System.Diagnostics.CodeAnalysis;
 using UnityEngine;
-using UnityEngine.SceneManagement;
-// ReSharper disable UnusedMember.Local
 
 namespace IPA.Loader
 {
-    [SuppressMessage("ReSharper", "ClassNeverInstantiated.Global")]
     internal class PluginComponent : MonoBehaviour
     {
         private CompositeBSPlugin bsPlugins;
-        private CompositeIPAPlugin ipaPlugins;
         private bool quitting;
         public static PluginComponent Instance;
         private static bool initialized = false;
@@ -27,61 +22,32 @@ namespace IPA.Loader
         {
             DontDestroyOnLoad(gameObject);
 
-            if (!initialized)
-            {
-                UnityGame.SetMainThread();
-                UnityGame.EnsureRuntimeGameVersion();
+            if (initialized)
+                return;
 
-                PluginManager.Load();
+            UnityGame.SetMainThread();
 
-                bsPlugins = new CompositeBSPlugin(PluginManager.BSMetas);
-#pragma warning disable 618
-                ipaPlugins = new CompositeIPAPlugin(PluginManager.Plugins);
-#pragma warning restore 618
+            var timer = System.Diagnostics.Stopwatch.StartNew();
+            PluginManager.Load();
+            IPA.Logging.Logger.Loader.Info($"[Timing] PluginManager.Load: {timer.Elapsed.TotalMilliseconds:F1} ms");
+            timer.Restart();
 
-#if BeatSaber // TODO: remove this
-                gameObject.AddComponent<Updating.BeatMods.Updater>();
-#endif
+            bsPlugins = new(PluginManager.BSMetas);
+            bsPlugins.OnEnable();
+            IPA.Logging.Logger.Loader.Info($"[Timing] Plugin setup and OnEnable dispatch: {timer.Elapsed.TotalMilliseconds:F1} ms");
 
-                bsPlugins.OnEnable();
-                ipaPlugins.OnApplicationStart();
+            var unitySched = UnityMainThreadTaskScheduler.Default;
+            if (!unitySched.IsRunning)
+                StartCoroutine(unitySched.Coroutine());
 
-                SceneManager.activeSceneChanged += OnActiveSceneChanged;
-                SceneManager.sceneLoaded += OnSceneLoaded;
-                SceneManager.sceneUnloaded += OnSceneUnloaded;
-
-                var unitySched = UnityMainThreadTaskScheduler.Default as UnityMainThreadTaskScheduler;
-                if (!unitySched.IsRunning)
-                    StartCoroutine(unitySched.Coroutine());
-
-                initialized = true;
-
-#if DEBUG
-                Config.Stores.GeneratedStoreImpl.DebugSaveAssembly("GeneratedAssembly.dll");
-#endif
-            }
+            initialized = true;
         }
 
         internal void Update()
         {
-            bsPlugins.OnUpdate();
-            ipaPlugins.OnUpdate();
-
-            var unitySched = UnityMainThreadTaskScheduler.Default as UnityMainThreadTaskScheduler;
+            var unitySched = UnityMainThreadTaskScheduler.Default;
             if (!unitySched.IsRunning)
                 StartCoroutine(unitySched.Coroutine());
-        }
-
-        internal void LateUpdate()
-        {
-            bsPlugins.OnLateUpdate();
-            ipaPlugins.OnLateUpdate();
-        }
-
-        internal void FixedUpdate()
-        {
-            bsPlugins.OnFixedUpdate();
-            ipaPlugins.OnFixedUpdate();
         }
 
         internal void OnDestroy()
@@ -94,40 +60,11 @@ namespace IPA.Loader
 
         internal void OnApplicationQuit()
         {
-            SceneManager.activeSceneChanged -= OnActiveSceneChanged;
-            SceneManager.sceneLoaded -= OnSceneLoaded;
-            SceneManager.sceneUnloaded -= OnSceneUnloaded;
-            
             bsPlugins.OnApplicationQuit();
-            ipaPlugins.OnApplicationQuit();
 
-            ConfigRuntime.ShutdownRuntime(); // this seems to be needed
+            ConfigRuntime.ShutdownRuntime();
 
             quitting = true;
         }
-
-        internal void OnLevelWasLoaded(int level)
-        {
-            ipaPlugins.OnLevelWasLoaded(level);
-        }
-
-        internal void OnLevelWasInitialized(int level)
-        {
-            ipaPlugins.OnLevelWasInitialized(level);
-        }
-
-        private void OnSceneLoaded(Scene scene, LoadSceneMode sceneMode)
-        {
-            bsPlugins.OnSceneLoaded(scene, sceneMode);
-        }
-        
-        private void OnSceneUnloaded(Scene scene) {
-            bsPlugins.OnSceneUnloaded(scene);
-        }
-
-        private void OnActiveSceneChanged(Scene prevScene, Scene nextScene) {
-            bsPlugins.OnActiveSceneChanged(prevScene, nextScene);
-        }
-
     }
 }

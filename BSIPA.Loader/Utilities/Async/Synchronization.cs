@@ -4,9 +4,6 @@ using System.Linq;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
-#if NET3
-using Net3_Proxy;
-#endif
 
 namespace IPA.Utilities.Async
 {
@@ -32,7 +29,7 @@ namespace IPA.Utilities.Async
         /// </summary>
         /// <seealso cref="Synchronization"/>
         /// <seealso cref="Lock(Mutex)"/>
-        public struct MutexLocker : IDisposable
+        public readonly struct MutexLocker : IDisposable
         {
             private readonly Mutex mutex;
 
@@ -51,7 +48,7 @@ namespace IPA.Utilities.Async
         /// </summary>
         /// <seealso cref="Synchronization"/>
         /// <seealso cref="Lock(Semaphore)"/>
-        public struct SemaphoreLocker : IDisposable
+        public readonly struct SemaphoreLocker : IDisposable
         {
             private readonly Semaphore sem;
 
@@ -70,7 +67,7 @@ namespace IPA.Utilities.Async
         /// </summary>
         /// <seealso cref="Synchronization"/>
         /// <seealso cref="Lock(SemaphoreSlim)"/>
-        public struct SemaphoreSlimLocker : IDisposable
+        public readonly struct SemaphoreSlimLocker : IDisposable
         {
             private readonly SemaphoreSlim sem;
 
@@ -83,14 +80,13 @@ namespace IPA.Utilities.Async
             void IDisposable.Dispose() => sem.Release();
         }
 
-#if NET4
         /// <summary>
         /// A locker for a <see cref="SemaphoreSlim"/> that was created asynchronously and automatically releases
         /// when it is disposed. Create this with <see cref="LockAsync(SemaphoreSlim)"/>.
         /// </summary>
         /// <seealso cref="Synchronization"/>
         /// <seealso cref="LockAsync(SemaphoreSlim)"/>
-        public struct SemaphoreSlimAsyncLocker : IDisposable
+        public readonly struct SemaphoreSlimAsyncLocker : IDisposable
         {
             private readonly SemaphoreSlim sem;
 
@@ -99,7 +95,6 @@ namespace IPA.Utilities.Async
 
             void IDisposable.Dispose() => sem.Release();
         }
-#endif
 
         /// <summary>
         /// A locker for a write lock on a <see cref="ReaderWriterLockSlim"/> that automatically releases when
@@ -107,7 +102,7 @@ namespace IPA.Utilities.Async
         /// </summary>
         /// <seealso cref="Synchronization"/>
         /// <seealso cref="LockWrite(ReaderWriterLockSlim)"/>
-        public struct ReaderWriterLockSlimWriteLocker : IDisposable
+        public readonly struct ReaderWriterLockSlimWriteLocker : IDisposable
         {
             private readonly ReaderWriterLockSlim rwl;
 
@@ -126,7 +121,7 @@ namespace IPA.Utilities.Async
         /// </summary>
         /// <seealso cref="Synchronization"/>
         /// <seealso cref="LockRead(ReaderWriterLockSlim)"/>
-        public struct ReaderWriterLockSlimReadLocker : IDisposable
+        public readonly struct ReaderWriterLockSlimReadLocker : IDisposable
         {
             private readonly ReaderWriterLockSlim rwl;
 
@@ -145,7 +140,7 @@ namespace IPA.Utilities.Async
         /// </summary>
         /// <seealso cref="Synchronization"/>
         /// <seealso cref="LockReadUpgradable(ReaderWriterLockSlim)"/>
-        public struct ReaderWriterLockSlimUpgradableReadLocker : IDisposable
+        public readonly struct ReaderWriterLockSlimUpgradableReadLocker : IDisposable
         {
             private readonly ReaderWriterLockSlim rwl;
 
@@ -161,7 +156,7 @@ namespace IPA.Utilities.Async
             /// </summary>
             /// <returns>a locker for the new write lock</returns>
             /// <seealso cref="Synchronization"/>
-            public ReaderWriterLockSlimWriteLocker Upgrade() => new ReaderWriterLockSlimWriteLocker(rwl);
+            public ReaderWriterLockSlimWriteLocker Upgrade() => new(rwl);
 
             void IDisposable.Dispose() => rwl.ExitUpgradeableReadLock();
         }
@@ -173,23 +168,22 @@ namespace IPA.Utilities.Async
         /// </summary>
         /// <param name="mut">the mutex to acquire</param>
         /// <returns>the locker to use with <see langword="using"/></returns>
-        public static MutexLocker Lock(Mutex mut) => new MutexLocker(mut);
+        public static MutexLocker Lock(Mutex mut) => new(mut);
 
         /// <summary>
         /// Creates a locker for a semaphore.
         /// </summary>
         /// <param name="sem">the semaphore to acquire</param>
         /// <returns>the locker to use with <see langword="using"/></returns>
-        public static SemaphoreLocker Lock(Semaphore sem) => new SemaphoreLocker(sem);
+        public static SemaphoreLocker Lock(Semaphore sem) => new(sem);
 
         /// <summary>
         /// Creates a locker for a slim semaphore.
         /// </summary>
         /// <param name="sem">the slim semaphore to acquire</param>
         /// <returns>the locker to use with <see langword="using"/></returns>
-        public static SemaphoreSlimLocker Lock(SemaphoreSlim sem) => new SemaphoreSlimLocker(sem);
+        public static SemaphoreSlimLocker Lock(SemaphoreSlim sem) => new(sem);
 
-#if NET4 // TODO: make this work on NET3 too
         /// <summary>
         /// Creates a locker for a slim semaphore asynchronously.
         /// </summary>
@@ -201,28 +195,27 @@ namespace IPA.Utilities.Async
             await locker.Lock();
             return locker;
         }
-#endif
 
         /// <summary>
         /// Creates a locker for a write lock <see cref="ReaderWriterLockSlim"/>.
         /// </summary>
         /// <param name="rwl">the lock to acquire in write mode</param>
         /// <returns>the locker to use with <see langword="using"/></returns>
-        public static ReaderWriterLockSlimWriteLocker LockWrite(ReaderWriterLockSlim rwl) => new ReaderWriterLockSlimWriteLocker(rwl);
+        public static ReaderWriterLockSlimWriteLocker LockWrite(ReaderWriterLockSlim rwl) => new(rwl);
 
         /// <summary>
         /// Creates a locker for a read lock on a <see cref="ReaderWriterLockSlim"/>.
         /// </summary>
         /// <param name="rwl">the lock to acquire in read mode</param>
         /// <returns>the locker to use with <see langword="using"/></returns>
-        public static ReaderWriterLockSlimReadLocker LockRead(ReaderWriterLockSlim rwl) => new ReaderWriterLockSlimReadLocker(rwl);
+        public static ReaderWriterLockSlimReadLocker LockRead(ReaderWriterLockSlim rwl) => new(rwl);
 
         /// <summary>
         /// Creates a locker for an upgradable read lock on a <see cref="ReaderWriterLockSlim"/>.
         /// </summary>
         /// <param name="rwl">the lock to acquire in upgradable read mode</param>
         /// <returns>the locker to use with <see langword="using"/></returns>
-        public static ReaderWriterLockSlimUpgradableReadLocker LockReadUpgradable(ReaderWriterLockSlim rwl) => new ReaderWriterLockSlimUpgradableReadLocker(rwl);
+        public static ReaderWriterLockSlimUpgradableReadLocker LockReadUpgradable(ReaderWriterLockSlim rwl) => new(rwl);
 #endregion
     }
 }

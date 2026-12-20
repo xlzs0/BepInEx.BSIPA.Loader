@@ -1,4 +1,4 @@
-﻿using IPA.Config;
+﻿#nullable enable
 using IPA.Loader.Features;
 using IPA.Logging;
 using IPA.Utilities;
@@ -10,120 +10,42 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Text.RegularExpressions;
-using BepInEx;
-using Version = SemVer.Version;
-using SemVer;
+using System.Diagnostics;
+using Hive.Versioning;
 
 namespace IPA.Loader
 {
-    [BepInPlugin("com.bepinex.bsipaloader", "BSIPA Loader", "1.0")]
-    public class BSIPALoaderPlugin : BaseUnityPlugin
-	{
-		public BSIPALoaderPlugin()
-		{
-			try
-			{
-                AppDomain.CurrentDomain.AssemblyResolve += IPALoaderAssemblyResolve;
-
-                EnsureDirectories();
-                LibLoader.Configure();
-				PluginLoader.LoadTask();
-            }
-			catch (Exception ex)
-			{
-                Logger.LogFatal("Fatal error trying to load BSIPA");
-                Logger.LogFatal(ex);
-			}
-        }
-
-		private Assembly IPALoaderAssemblyResolve(object sender, ResolveEventArgs args)
-		{
-			var name = new AssemblyName(args.Name);
-
-			if (name.Name == "IPA.Loader")
-				return typeof(BSIPALoaderPlugin).Assembly;
-
-			return null;
-		}
-
-		private static void EnsureDirectories()
-		{
-			if (!Directory.Exists(UnityGame.UserDataPath))
-				Directory.CreateDirectory(UnityGame.UserDataPath);
-
-			if (!Directory.Exists(UnityGame.PluginsPath))
-				Directory.CreateDirectory(UnityGame.PluginsPath);
-
-			if (!Directory.Exists(UnityGame.NativeLibraryPath))
-				Directory.CreateDirectory(UnityGame.NativeLibraryPath);
-
-			if (!Directory.Exists(UnityGame.LibraryPath))
-				Directory.CreateDirectory(UnityGame.LibraryPath);
-		}
-
-
-    }
-
-
     /// <summary>
     /// A type to manage the loading of plugins.
     /// </summary>
-
     internal partial class PluginLoader
     {
-        internal static void LoadTask()
+        internal static PluginMetadata SelfMeta = null!;
+
+        internal static void Load()
         {
-            YeetIfNeeded();
-
-			Logger.loader.Notice("Loading plugins...");
-
-			Logger.loader.Info("Loading metadata");
+            var sw = Stopwatch.StartNew();
 
             LoadMetadata();
 
-			Logger.loader.Info("Resolving conflicts");
-            Resolve();
+            sw.Stop();
+            Logger.Loader.Info($"Loading metadata took {sw.Elapsed}");
+            sw.Reset();
 
-			Logger.loader.Info("Computing load order");
-            ComputeLoadOrder();
+            sw.Start();
 
-			Logger.loader.Info("Filtering disabled plugins");
-            DisabledConfig.Load();
-            FilterDisabled();
+            // Features contribute to load order considerations
+            InitFeatures();
+            DoOrderResolution();
 
-			Logger.loader.Info("Filtering plugins without files");
-            FilterWithoutFiles();
-
-			Logger.loader.Notice("Resolving dependencies...");
-
-            ResolveDependencies();
-
-			Logger.loader.Notice("Load complete");
-		}
-
-        internal static void YeetIfNeeded()
-        {
-            string pluginDir = UnityGame.PluginsPath;
-
-            if (SelfConfig.YeetMods_ && UnityGame.IsGameVersionBoundary)
-            {
-                var oldPluginsName = Path.Combine(UnityGame.InstallPath, $"Old {UnityGame.OldVersion} Plugins");
-                var newPluginsName = Path.Combine(UnityGame.InstallPath, $"Old {UnityGame.GameVersion} Plugins");
-
-                if (Directory.Exists(oldPluginsName))
-                    Directory.Delete(oldPluginsName, true);
-                Directory.Move(pluginDir, oldPluginsName);
-                if (Directory.Exists(newPluginsName))
-                    Directory.Move(newPluginsName, pluginDir);
-                else
-                    Directory.CreateDirectory(pluginDir);
-            }
+            sw.Stop();
+            Logger.Loader.Info($"Calculating load order took {sw.Elapsed}");
         }
 
-        internal static List<PluginMetadata> PluginsMetadata = new List<PluginMetadata>();
-        internal static List<PluginMetadata> DisabledPlugins = new List<PluginMetadata>();
+        internal static List<PluginMetadata> PluginsMetadata = [];
+        internal static List<PluginMetadata> DisabledPlugins = [];
 
-        private static readonly Regex embeddedTextDescriptionPattern = new Regex(@"#!\[(.+)\]", RegexOptions.Compiled | RegexOptions.Singleline);
+        private static readonly Regex embeddedTextDescriptionPattern = new(@"#!\[(.+)\]", RegexOptions.Compiled | RegexOptions.Singleline);
 
         internal static void LoadMetadata()
         {
@@ -142,20 +64,32 @@ namespace IPA.Loader
                 string manifest;
                 using (var manifestReader =
                     new StreamReader(
-                        selfMeta.Assembly.GetManifestResourceStream("BSIPA.Loader.Loader.manifest.json") ??
+                        selfMeta.Assembly.GetManifestResourceStream("IPA.Loader.Loader.manifest.json") ??
                         throw new InvalidOperationException()))
                     manifest = manifestReader.ReadToEnd();
 
-                selfMeta.Manifest = JsonConvert.DeserializeObject<PluginManifest>(manifest);
+                var manifestObj = JsonConvert.DeserializeObject<PluginManifest>(manifest);
+                selfMeta.Manifest = manifestObj ?? throw new InvalidOperationException("Deserialized manifest was null");
 
                 PluginsMetadata.Add(selfMeta);
+                SelfMeta = selfMeta;
             }
             catch (Exception e)
             {
-                Logger.loader.Critical("Error loading own manifest");
-                Logger.loader.Critical(e);
+                Logger.Loader.Critical("Error loading own manifest");
+                Logger.Loader.Critical(e);
             }
 
+            using var resolver = new CecilLibLoader();
+            resolver.AddSearchDirectory(UnityGame.LibraryPath);
+            resolver.AddSearchDirectory(UnityGame.PluginsPath);
+            resolver.AddSearchDirectory(
+                Path.Combine(UnityGame.InstallPath, "IPA", "Libs"));
+            resolver.AddSearchDirectory(BepInEx.Paths.BepInExAssemblyDirectory);
+            resolver.AddSearchDirectory(BepInEx.Paths.ManagedPath);
+
+            var reads = new List<(string File, double Ms)>();
+            var readTimer = new Stopwatch();
             foreach (var plugin in plugins)
             {
                 var metadata = new PluginMetadata
@@ -166,20 +100,23 @@ namespace IPA.Loader
 
                 try
                 {
-                    var pluginModule = AssemblyDefinition.ReadAssembly(plugin, new ReaderParameters
+                    readTimer.Restart();
+                    var pluginModule = AssemblyDefinition.ReadAssembly(metadata.File.FullName, new ReaderParameters
                     {
-                        ReadingMode = ReadingMode.Immediate,
+                        ReadingMode = ReadingMode.Deferred,
                         ReadWrite = false,
-                        AssemblyResolver = new CecilLibLoader()
+                        AssemblyResolver = resolver
                     }).MainModule;
+                    readTimer.Stop();
 
                     string pluginNs = "";
 
+                    PluginManifest? pluginManifest = null;
                     foreach (var resource in pluginModule.Resources)
                     {
                         const string manifestSuffix = ".manifest.json";
-                        if (!(resource is EmbeddedResource embedded) ||
-                            !embedded.Name.EndsWith(manifestSuffix)) continue;
+                        if (resource is not EmbeddedResource embedded ||
+                            !embedded.Name.EndsWith(manifestSuffix, StringComparison.Ordinal)) continue;
 
                         pluginNs = embedded.Name.Substring(0, embedded.Name.Length - manifestSuffix.Length);
 
@@ -187,18 +124,57 @@ namespace IPA.Loader
                         using (var manifestReader = new StreamReader(embedded.GetResourceStream()))
                             manifest = manifestReader.ReadToEnd();
 
-                        metadata.Manifest = JsonConvert.DeserializeObject<PluginManifest>(manifest);
+                        pluginManifest = JsonConvert.DeserializeObject<PluginManifest?>(manifest);
                         break;
                     }
 
-                    if (metadata.Manifest == null)
+                    if (pluginManifest == null)
                     {
-#if DIRE_LOADER_WARNINGS
-                        Logger.loader.Error($"Could not find manifest.json for {Path.GetFileName(plugin)}");
-#else
-                        Logger.loader.Notice($"No manifest.json in {Path.GetFileName(plugin)}");
-#endif
+                        Logger.Loader.Notice($"No manifest.json in {Path.GetFileName(plugin)}");
                         continue;
+                    }
+
+                    if (pluginManifest.Id == null)
+                    {
+                        Logger.Loader.Warn($"Plugin '{pluginManifest.Name}' does not have a listed ID, using name");
+                        pluginManifest.Id = pluginManifest.Name;
+                    }
+
+                    metadata.Manifest = pluginManifest;
+
+                    bool TryPopulatePluginType(TypeDefinition type, PluginMetadata meta)
+                    {
+                        if (!type.HasCustomAttributes)
+                            return false;
+
+                        var attr = type.CustomAttributes.FirstOrDefault(a => a.Constructor.DeclaringType.FullName == typeof(PluginAttribute).FullName);
+                        if (attr is null)
+                            return false;
+
+                        if (!attr.HasConstructorArguments)
+                        {
+                            Logger.Loader.Warn($"Attribute plugin found in {type.FullName}, but attribute has no arguments");
+                            return false;
+                        }
+
+                        var args = attr.ConstructorArguments;
+                        if (args.Count != 1)
+                        {
+                            Logger.Loader.Warn($"Attribute plugin found in {type.FullName}, but attribute has unexpected number of arguments");
+                            return false;
+                        }
+                        var rtOptionsArg = args[0];
+                        if (rtOptionsArg.Type.FullName != typeof(RuntimeOptions).FullName)
+                        {
+                            Logger.Loader.Warn($"Attribute plugin found in {type.FullName}, but first argument is of unexpected type {rtOptionsArg.Type.FullName}");
+                            return false;
+                        }
+
+                        var rtOptionsValInt = (int)rtOptionsArg.Value; // `int` is the underlying type of RuntimeOptions
+
+                        meta.RuntimeOptions = (RuntimeOptions)rtOptionsValInt;
+                        meta.PluginType = type;
+                        return true;
                     }
 
                     void TryGetNamespacedPluginType(string ns, PluginMetadata meta)
@@ -207,37 +183,8 @@ namespace IPA.Loader
                         {
                             if (type.Namespace != ns) continue;
 
-                            if (type.HasCustomAttributes)
-                            {
-                                var attr = type.CustomAttributes.FirstOrDefault(a => a.Constructor.DeclaringType.FullName == typeof(PluginAttribute).FullName);
-                                if (attr != null)
-                                {
-                                    if (!attr.HasConstructorArguments)
-                                    {
-                                        Logger.loader.Warn($"Attribute plugin found in {type.FullName}, but attribute has no arguments");
-                                        return;
-                                    }
-
-                                    var args = attr.ConstructorArguments;
-                                    if (args.Count != 1)
-                                    {
-                                        Logger.loader.Warn($"Attribute plugin found in {type.FullName}, but attribute has unexpected number of arguments");
-                                        return;
-                                    }
-                                    var rtOptionsArg = args[0];
-                                    if (rtOptionsArg.Type.FullName != typeof(RuntimeOptions).FullName)
-                                    {
-                                        Logger.loader.Warn($"Attribute plugin found in {type.FullName}, but first argument is of unexpected type {rtOptionsArg.Type.FullName}");
-                                        return;
-                                    }
-
-                                    var rtOptionsValInt = (int)rtOptionsArg.Value; // `int` is the underlying type of RuntimeOptions
-
-                                    meta.RuntimeOptions = (RuntimeOptions)rtOptionsValInt;
-                                    meta.PluginType = type;
-                                    return;
-                                }
-                            }
+                            if (TryPopulatePluginType(type, meta))
+                                return;
                         }
                     }
 
@@ -247,7 +194,7 @@ namespace IPA.Loader
                     {
                         var type = pluginModule.GetType(hint);
                         if (type != null)
-                            TryGetNamespacedPluginType(hint, metadata);
+                            _ = TryPopulatePluginType(type, metadata);
                     }
 
                     if (metadata.PluginType == null)
@@ -255,29 +202,37 @@ namespace IPA.Loader
 
                     if (metadata.PluginType == null)
                     {
-                        Logger.loader.Error($"No plugin found in the manifest {(hint != null ? $"hint path ({hint}) or " : "")}namespace ({pluginNs}) in {Path.GetFileName(plugin)}");
+                        Logger.Loader.Error($"No plugin found in the manifest namespace ({pluginNs}) in {Path.GetFileName(plugin)}");
                         continue;
                     }
 
-                    Logger.loader.Debug($"Adding info for {Path.GetFileName(plugin)}");
+                    Logger.Loader.Debug($"Adding info for {Path.GetFileName(plugin)}");
                     PluginsMetadata.Add(metadata);
                 }
                 catch (Exception e)
                 {
-                    Logger.loader.Error($"Could not load data for plugin {Path.GetFileName(plugin)}");
-                    Logger.loader.Error(e);
+                    Logger.Loader.Error($"Could not load data for plugin {Path.GetFileName(plugin)}");
+                    Logger.Loader.Error(e);
                     ignoredPlugins.Add(metadata, new IgnoreReason(Reason.Error)
                     {
-                        ReasonText = "An error ocurred loading the data",
+                        ReasonText = "An error occurred loading the data",
                         Error = e
                     });
                 }
+                finally
+                {
+                    readTimer.Stop();
+                    reads.Add((Path.GetFileName(plugin), readTimer.Elapsed.TotalMilliseconds));
+                }
             }
+
+            Logger.Loader.Info($"[Timing] Cecil reads ({reads.Count} DLLs): {reads.Sum(r => r.Ms):F1} ms. Slowest: " +
+                string.Join(", ", reads.OrderByDescending(r => r.Ms).Take(5).Select(r => $"{r.File} {r.Ms:F1} ms")));
 
             IEnumerable<string> bareManifests = Directory.GetFiles(UnityGame.PluginsPath, "*.json");
             bareManifests = bareManifests.Concat(Directory.GetFiles(UnityGame.PluginsPath, "*.manifest"));
             foreach (var manifest in bareManifests)
-            { // TODO: maybe find a way to allow a bare manifest to specify an associated file
+            {
                 try
                 {
                     var metadata = new PluginMetadata
@@ -287,19 +242,26 @@ namespace IPA.Loader
                         IsBare = true,
                     };
 
-                    metadata.Manifest = JsonConvert.DeserializeObject<PluginManifest>(File.ReadAllText(manifest));
+                    var manifestObj = JsonConvert.DeserializeObject<PluginManifest>(File.ReadAllText(manifest));
+                    if (manifestObj is null)
+                    {
+                        Logger.Loader.Error($"Bare manifest {Path.GetFileName(manifest)} deserialized to null");
+                        continue;
+                    }
+
+                    metadata.Manifest = manifestObj;
 
                     if (metadata.Manifest.Files.Length < 1)
-                        Logger.loader.Warn($"Bare manifest {Path.GetFileName(manifest)} does not declare any files. " +
+                        Logger.Loader.Warn($"Bare manifest {Path.GetFileName(manifest)} does not declare any files. " +
                             $"Dependency resolution and verification cannot be completed.");
 
-                    Logger.loader.Debug($"Adding info for bare manifest {Path.GetFileName(manifest)}");
+                    Logger.Loader.Debug($"Adding info for bare manifest {Path.GetFileName(manifest)}");
                     PluginsMetadata.Add(metadata);
                 }
                 catch (Exception e)
                 {
-                    Logger.loader.Error($"Could not load data for bare manifest {Path.GetFileName(manifest)}");
-                    Logger.loader.Error(e);
+                    Logger.Loader.Error($"Could not load data for bare manifest {Path.GetFileName(manifest)}");
+                    Logger.Loader.Error(e);
                 }
             }
 
@@ -311,7 +273,7 @@ namespace IPA.Loader
                 {
                     if (meta.IsBare)
                     {
-                        Logger.loader.Warn($"Bare manifest cannot specify description file");
+                        Logger.Loader.Warn($"Bare manifest cannot specify description file");
                         meta.Manifest.Description = string.Join("\n", lines.Skip(1)); // ignore first line
                         continue;
                     }
@@ -320,12 +282,13 @@ namespace IPA.Loader
                     string description;
                     if (!meta.IsSelf)
                     {
-                        var resc = meta.PluginType.Module.Resources.Select(r => r as EmbeddedResource)
+                        // plugin type must be non-null for non-self plugins
+                        var resc = meta.PluginType!.Module.Resources.Select(r => r as EmbeddedResource)
                                                                    .NonNull()
                                                                    .FirstOrDefault(r => r.Name == name);
                         if (resc == null)
                         {
-                            Logger.loader.Warn($"Could not find description file for plugin {meta.Name} ({name}); ignoring include");
+                            Logger.Loader.Warn($"Could not find description file for plugin {meta.Name} ({name}); ignoring include");
                             meta.Manifest.Description = string.Join("\n", lines.Skip(1)); // ignore first line
                             continue;
                         }
@@ -335,8 +298,15 @@ namespace IPA.Loader
                     }
                     else
                     {
-                        using var descriptionReader = new StreamReader(meta.Assembly.GetManifestResourceStream(name));
-                        description = descriptionReader.ReadToEnd();
+                        try
+                        {
+                            using var descriptionReader = new StreamReader(meta.Assembly.GetManifestResourceStream(name));
+                            description = descriptionReader.ReadToEnd();
+                        }
+                        catch
+                        {
+                            description = "";
+                        }
                     }
 
                     meta.Manifest.Description = description;
@@ -345,6 +315,7 @@ namespace IPA.Loader
         }
     }
 
+    #region Ignore stuff
     /// <summary>
     /// An enum that represents several categories of ignore reasons that the loader may encounter.
     /// </summary>
@@ -352,13 +323,13 @@ namespace IPA.Loader
     public enum Reason
     {
         /// <summary>
-        /// An error was thrown either loading plugin information fomr disk, or when initializing the plugin.
+        /// An error was thrown either loading plugin information from disk, or when initializing the plugin.
         /// </summary>
         /// <remarks>
         /// When this is the set <see cref="Reason"/> in an <see cref="IgnoreReason"/> structure, the member
         /// <see cref="IgnoreReason.Error"/> will contain the thrown exception.
         /// </remarks>
-        Error, 
+        Error,
         /// <summary>
         /// The plugin this reason is associated with has the same ID as another plugin whose information was
         /// already loaded.
@@ -377,7 +348,7 @@ namespace IPA.Loader
         /// </remarks>
         Conflict,
         /// <summary>
-        /// The plugin this reason is assiciated with is missing a dependency.
+        /// The plugin this reason is associated with is missing a dependency.
         /// </summary>
         /// <remarks>
         /// Since this is only given when a dependency is missing, <see cref="IgnoreReason.RelatedTo"/> will
@@ -388,14 +359,14 @@ namespace IPA.Loader
         /// The plugin this reason is associated with was released for a game update, but is still considered
         /// present for the purposes of updating.
         /// </summary>
-        Released, 
+        Released,
         /// <summary>
         /// The plugin this reason is associated with was denied from loading by a <see cref="Features.Feature"/>
         /// that it marks.
         /// </summary>
-        Feature, 
+        Feature,
         /// <summary>
-        /// The plugin this reason is assoicated with is unsupported.
+        /// The plugin this reason is associated with is unsupported.
         /// </summary>
         /// <remarks>
         /// Currently, there is no path in the loader that emits this <see cref="Reason"/>, however there may
@@ -410,25 +381,25 @@ namespace IPA.Loader
     /// <summary>
     /// A structure describing the reason that a plugin was ignored.
     /// </summary>
-    public struct IgnoreReason
+    public struct IgnoreReason(Reason reason, string? reasonText = null, Exception? error = null, PluginMetadata? relatedTo = null) : IEquatable<IgnoreReason>
     {
         /// <summary>
         /// Gets the ignore reason, as represented by the <see cref="Loader.Reason"/> enum.
         /// </summary>
-        public Reason Reason { get; }
+        public Reason Reason { get; } = reason;
         /// <summary>
         /// Gets the textual description of the particular ignore reason. This will typically
         /// include details about why the plugin was ignored, if it is present.
         /// </summary>
-        public string ReasonText { get; internal set; }
+        public string? ReasonText { get; internal set; } = reasonText;
         /// <summary>
         /// Gets the <see cref="Exception"/> that caused this plugin to be ignored, if any.
         /// </summary>
-        public Exception Error { get; internal set; }
+        public Exception? Error { get; internal set; } = error;
         /// <summary>
         /// Gets the metadata of the plugin that this ignore was related to, if any.
         /// </summary>
-        public PluginMetadata RelatedTo { get; internal set; }
+        public PluginMetadata? RelatedTo { get; internal set; } = relatedTo;
         /// <summary>
         /// Initializes an <see cref="IgnoreReason"/> with the provided data.
         /// </summary>
@@ -436,34 +407,27 @@ namespace IPA.Loader
         /// <param name="reasonText">the textual description of this ignore reason, if any</param>
         /// <param name="error">the <see cref="Exception"/> that caused this <see cref="IgnoreReason"/>, if any</param>
         /// <param name="relatedTo">the <see cref="PluginMetadata"/> this reason is related to, if any</param>
-        public IgnoreReason(Reason reason, string reasonText = null, Exception error = null, PluginMetadata relatedTo = null)
-        {
-            Reason = reason;
-            ReasonText = reasonText;
-            Error = error;
-            RelatedTo = relatedTo;
-        }
 
         /// <inheritdoc/>
-        public override bool Equals(object obj)
+        public readonly override bool Equals(object obj)
             => obj is IgnoreReason ir && Equals(ir);
         /// <summary>
         /// Compares this <see cref="IgnoreReason"/> with <paramref name="other"/> for equality.
         /// </summary>
         /// <param name="other">the reason to compare to</param>
         /// <returns><see langword="true"/> if the two reasons compare equal, <see langword="false"/> otherwise</returns>
-        public bool Equals(IgnoreReason other)
+        public readonly bool Equals(IgnoreReason other)
             => Reason == other.Reason && ReasonText == other.ReasonText
             && Error == other.Error && RelatedTo == other.RelatedTo;
 
         /// <inheritdoc/>
-        public override int GetHashCode()
+        public readonly override int GetHashCode()
         {
             int hashCode = 778404373;
-            hashCode = hashCode * -1521134295 + Reason.GetHashCode();
-            hashCode = hashCode * -1521134295 + EqualityComparer<string>.Default.GetHashCode(ReasonText);
-            hashCode = hashCode * -1521134295 + EqualityComparer<Exception>.Default.GetHashCode(Error);
-            hashCode = hashCode * -1521134295 + EqualityComparer<PluginMetadata>.Default.GetHashCode(RelatedTo);
+            hashCode = (hashCode * -1521134295) + Reason.GetHashCode();
+            hashCode = (hashCode * -1521134295) + ReasonText?.GetHashCode() ?? 0;
+            hashCode = (hashCode * -1521134295) + Error?.GetHashCode() ?? 0;
+            hashCode = (hashCode * -1521134295) + RelatedTo?.GetHashCode() ?? 0;
             return hashCode;
         }
 
@@ -485,315 +449,374 @@ namespace IPA.Loader
         public static bool operator !=(IgnoreReason left, IgnoreReason right)
             => !(left == right);
     }
+    #endregion
 
-    internal partial class PluginLoader 
-    { 
+    internal partial class PluginLoader
+    {
         // keep track of these for the updater; it should still be able to update mods not loaded
         // the thing -> the reason
-        internal static Dictionary<PluginMetadata, IgnoreReason> ignoredPlugins = new Dictionary<PluginMetadata, IgnoreReason>();
+        internal static Dictionary<PluginMetadata, IgnoreReason> ignoredPlugins = [];
 
-        internal static void Resolve()
-        { // resolves duplicates and conflicts, etc
-            PluginsMetadata.Sort((a, b) => b.Version.CompareTo(a.Version));
-            
-            var ids = new HashSet<string>();
-            var ignore = new Dictionary<PluginMetadata, IgnoreReason>();
-            var resolved = new List<PluginMetadata>(PluginsMetadata.Count);
+        internal static void DoOrderResolution()
+        {
+#if DEBUG
+            // print starting order
+            Logger.Loader.Debug(string.Join(", ", PluginsMetadata.StrJP()));
+#endif
+
+            PluginsMetadata.Sort((a, b) => b.HVersion.CompareTo(a.HVersion));
+
+#if DEBUG
+            // print base resolution order
+            Logger.Loader.Debug(string.Join(", ", PluginsMetadata.StrJP()));
+#endif
+
+            var metadataCache = new Dictionary<string, (PluginMetadata Meta, bool Enabled)>(PluginsMetadata.Count);
+            var pluginsToProcess = new List<PluginMetadata>(PluginsMetadata.Count);
+
+            var disabledPlugins = new List<PluginMetadata>();
+
+            // build metadata cache
             foreach (var meta in PluginsMetadata)
             {
-                if (meta.Id != null)
+                if (!metadataCache.TryGetValue(meta.Id, out var existing))
                 {
-                    if (ids.Contains(meta.Id))
+                    metadataCache.Add(meta.Id, (meta, true));
+                    pluginsToProcess.Add(meta);
+                }
+                else
+                {
+                    Logger.Loader.Warn($"Found duplicates of {meta.Id}, using newest");
+                    ignoredPlugins.Add(meta, new(Reason.Duplicate)
                     {
-                        Logger.loader.Warn($"Found duplicates of {meta.Id}, using newest");
-                        var ireason = new IgnoreReason(Reason.Duplicate)
-                        {
-                            ReasonText = $"Duplicate entry of same ID ({meta.Id})",
-                            RelatedTo = resolved.First(p => p.Id == meta.Id)
-                        };
-                        ignore.Add(meta, ireason);
-                        ignoredPlugins.Add(meta, ireason);
-                        continue; // because of sorted order, hightest order will always be the first one
-                    }
+                        ReasonText = $"Duplicate entry of same ID ({meta.Id})",
+                        RelatedTo = existing.Meta
+                    });
+                }
+            }
 
-                    bool processedLater = false;
-                    foreach (var meta2 in PluginsMetadata)
+            // preprocess LoadBefore into LoadAfter
+            foreach (var (_, (meta, _)) in metadataCache)
+            { // we iterate the metadata cache because it contains both disabled and enabled plugins
+                var loadBefore = meta.Manifest.LoadBefore;
+                foreach (var id in loadBefore)
+                {
+                    if (metadataCache.TryGetValue(id, out var plugin))
                     {
-                        if (ignore.ContainsKey(meta2)) continue;
-                        if (meta == meta2)
+                        // if the id exists in our metadata cache, make sure it knows to load after the plugin in kvp
+                        _ = plugin.Meta.LoadsAfter.Add(meta);
+                    }
+                }
+            }
+
+            // preprocess conflicts to be mutual
+            foreach (var (_, (meta, _)) in metadataCache)
+            {
+                foreach (var (id, range) in meta.Manifest.Conflicts)
+                {
+                    if (metadataCache.TryGetValue(id, out var plugin)
+                        && range.Matches(plugin.Meta.HVersion))
+                    {
+                        // make sure that there's a mutual dependency
+                        var targetRange = VersionRange.ForVersion(meta.HVersion);
+                        var targetConflicts = plugin.Meta.Manifest.Conflicts;
+                        if (!targetConflicts.TryGetValue(meta.Id, out var realRange))
                         {
-                            processedLater = true;
-                            continue;
+                            // there's not already a listed conflict
+                            targetConflicts.Add(meta.Id, targetRange);
+                        }
+                        else if (!realRange.Matches(meta.HVersion))
+                        {
+                            // there is already a listed conflict that isn't mutual
+                            targetRange = realRange | targetRange;
+                            targetConflicts[meta.Id] = targetRange;
+                        }
+                    }
+                }
+            }
+
+            var loadedPlugins = new Dictionary<string, (PluginMetadata Meta, bool Disabled, bool Ignored)>();
+            var outputOrder = new List<PluginMetadata>(PluginsMetadata.Count);
+            var isProcessing = new HashSet<PluginMetadata>();
+
+            {
+                bool TryResolveId(string id, out PluginMetadata meta, out bool disabled, out bool ignored, bool partial = false)
+                {
+                    meta = null;
+                    disabled = false;
+                    ignored = true;
+                    Logger.Loader.Trace($"Trying to resolve plugin '{id}' partial:{partial}");
+                    if (loadedPlugins.TryGetValue(id, out var foundMeta))
+                    {
+                        meta = foundMeta.Meta;
+                        disabled = foundMeta.Disabled;
+                        ignored = foundMeta.Ignored;
+                        Logger.Loader.Trace($"- Found already processed");
+                        return true;
+                    }
+                    if (metadataCache.TryGetValue(id, out var plugin))
+                    {
+                        Logger.Loader.Trace($"- In metadata cache");
+                        if (partial)
+                        {
+                            Logger.Loader.Trace($"  - but requested in a partial lookup");
+                            return false;
                         }
 
-                        if (!meta2.Manifest.Conflicts.ContainsKey(meta.Id)) continue;
-
-                        var range = meta2.Manifest.Conflicts[meta.Id];
-                        if (!range.IsSatisfied(meta.Version)) continue;
-
-                        Logger.loader.Warn($"{meta.Id}@{meta.Version} conflicts with {meta2.Id}");
-
-                        if (processedLater)
+                        disabled = !plugin.Enabled;
+                        meta = plugin.Meta;
+                        ignored = false;
+                        if (!disabled)
                         {
-                            Logger.loader.Warn($"Ignoring {meta2.Name}");
-                            ignore.Add(meta2, new IgnoreReason(Reason.Conflict)
+                            try
                             {
-                                ReasonText = $"{meta.Id}@{meta.Version} conflicts with {meta2.Id}",
+                                Resolve(plugin.Meta, ref disabled, out ignored);
+                            }
+                            catch (Exception e)
+                            {
+                                if (e is not DependencyResolutionLoopException)
+                                {
+                                    Logger.Loader.Error($"While performing load order resolution for {id}:");
+                                    Logger.Loader.Error(e);
+                                }
+
+                                if (!ignored)
+                                {
+                                    ignoredPlugins.Add(plugin.Meta, new(Reason.Error)
+                                    {
+                                        Error = e
+                                    });
+                                }
+
+                                ignored = true;
+                            }
+                        }
+
+                        if (!loadedPlugins.ContainsKey(id))
+                        {
+                            // this condition is specifically for when we fail resolution because of a graph loop
+                            Logger.Loader.Trace($"- '{id}' resolved as ignored:{ignored},disabled:{disabled}");
+                            loadedPlugins.Add(id, (plugin.Meta, disabled, ignored));
+                        }
+                        return true;
+                    }
+                    Logger.Loader.Trace($"- Not found");
+                    return false;
+                }
+
+                void Resolve(PluginMetadata plugin, ref bool disabled, out bool ignored)
+                {
+                    Logger.Loader.Trace($">Resolving '{plugin.Name}'");
+
+                    // first we need to check for loops in the resolution graph to prevent stack overflows
+                    if (isProcessing.Contains(plugin))
+                    {
+                        Logger.Loader.Error($"Loop detected while processing '{plugin.Name}'; flagging as ignored");
+                        throw new DependencyResolutionLoopException();
+                    }
+
+                    isProcessing.Add(plugin);
+                    using var _removeProcessing = Utils.ScopeGuard(() => isProcessing.Remove(plugin));
+
+                    // if this method is being called, this is the first and only time that it has been called for this plugin.
+
+                    ignored = false;
+
+                    // perform file existence check before attempting to load dependencies
+                    foreach (var file in plugin.AssociatedFiles)
+                    {
+                        if (!file.Exists)
+                        {
+                            ignoredPlugins.Add(plugin, new IgnoreReason(Reason.MissingFiles)
+                            {
+                                ReasonText = $"File {Utils.GetRelativePath(file.FullName, UnityGame.InstallPath)} does not exist"
+                            });
+                            Logger.Loader.Warn($"File {Utils.GetRelativePath(file.FullName, UnityGame.InstallPath)}" +
+                                $" (declared by '{plugin.Name}') does not exist! Mod installation is incomplete, not loading it.");
+                            ignored = true;
+                            return;
+                        }
+                    }
+
+                    // first load dependencies
+                    var dependsOnSelf = false;
+                    foreach (var (id, range) in plugin.Manifest.Dependencies)
+                    {
+                        if (id == SelfMeta.Id)
+                            dependsOnSelf = true;
+
+                        if (!TryResolveId(id, out var depMeta, out var depDisabled, out var depIgnored)
+                            || !range.Matches(depMeta.HVersion))
+                        {
+                            Logger.Loader.Warn($"'{plugin.Id}' is missing dependency '{id}@{range}'; ignoring");
+                            ignoredPlugins.Add(plugin, new(Reason.Dependency)
+                            {
+                                ReasonText = $"Dependency '{id}@{range}' not found",
+                            });
+                            ignored = true;
+                            return;
+                        }
+                        // make a point to propagate ignored
+                        if (depIgnored)
+                        {
+                            Logger.Loader.Warn($"Dependency '{id}' for '{plugin.Id}' previously ignored; ignoring '{plugin.Id}'");
+                            ignoredPlugins.Add(plugin, new(Reason.Dependency)
+                            {
+                                ReasonText = $"Dependency '{id}' ignored",
+                                RelatedTo = depMeta
+                            });
+                            ignored = true;
+                            return;
+                        }
+                        // make a point to propagate disabled
+                        if (depDisabled)
+                        {
+                            Logger.Loader.Warn($"Dependency '{id}' for '{plugin.Id}' disabled; disabling");
+                            disabledPlugins.Add(plugin);
+                            disabled = true;
+                        }
+
+                        // we found our dep, lets save the metadata and keep going
+                        _ = plugin.Dependencies.Add(depMeta);
+                    }
+
+                    // make sure the plugin depends on the loader (assuming it actually needs to)
+                    if (!dependsOnSelf && !plugin.IsSelf && !plugin.IsBare)
+                    {
+                        Logger.Loader.Warn($"Plugin '{plugin.Id}' does not depend on any particular loader version; assuming its incompatible");
+                        ignoredPlugins.Add(plugin, new(Reason.Dependency)
+                        {
+                            ReasonText = "Does not depend on any loader version, so it is assumed to be incompatible",
+                            RelatedTo = SelfMeta
+                        });
+                        ignored = true;
+                        return;
+                    }
+
+                    // exit early if we've decided we need to be disabled
+                    if (disabled)
+                        return;
+
+                    // handle LoadsAfter populated by Features processing
+                    foreach (var loadAfter in plugin.LoadsAfter)
+                    {
+                        if (TryResolveId(loadAfter.Id, out _, out _, out _))
+                        {
+                            // do nothing, because the plugin is already in the LoadsAfter set
+                        }
+                    }
+
+                    // then handle loadafters
+                    foreach (var id in plugin.Manifest.LoadAfter)
+                    {
+                        if (TryResolveId(id, out var meta, out var depDisabled, out var depIgnored))
+                        {
+                            // we only want to make sure to loadafter if its not ignored
+                            // if its disabled, we still wanna track it where possible
+                            _ = plugin.LoadsAfter.Add(meta);
+                        }
+                    }
+
+                    // after we handle dependencies and loadafters, then check conflicts
+                    foreach (var (id, range) in plugin.Manifest.Conflicts)
+                    {
+                        Logger.Loader.Trace($">- Checking conflict '{id}' {range}");
+                        // this lookup must be partial to prevent loadBefore/conflictsWith from creating a recursion loop
+                        if (TryResolveId(id, out var meta, out var conflDisabled, out var conflIgnored, partial: true)
+                            && range.Matches(meta.HVersion)
+                            && !conflIgnored && !conflDisabled) // the conflict is only *actually* a problem if it is both not ignored and not disabled
+                        {
+                            Logger.Loader.Warn($"Plugin '{plugin.Id}' conflicts with {meta.Id}@{meta.HVersion}; ignoring '{plugin.Id}'");
+                            ignoredPlugins.Add(plugin, new(Reason.Conflict)
+                            {
+                                ReasonText = $"Conflicts with {meta.Id}@{meta.HVersion}",
                                 RelatedTo = meta
                             });
+                            ignored = true;
+                            return;
+                        }
+                    }
+
+                    // specifically check if some strange stuff happened (like graph loops) causing this to be ignored
+                    // from some other invocation
+                    if (!ignoredPlugins.ContainsKey(plugin))
+                    {
+                        // we can now load the current plugin
+                        Logger.Loader.Trace($"->'{plugin.Name}' loads here");
+                        outputOrder!.Add(plugin);
+                    }
+
+                    // loadbefores have already been preprocessed into loadafters
+
+                    Logger.Loader.Trace($">Processed '{plugin.Name}'");
+                }
+
+                // run TryResolveId over every plugin, which recursively calculates load order
+                foreach (var plugin in pluginsToProcess)
+                {
+                    _ = TryResolveId(plugin.Id, out _, out _, out _);
+                }
+                // by this point, outputOrder contains the full load order
+            }
+
+            DisabledPlugins = disabledPlugins;
+            PluginsMetadata = outputOrder;
+        }
+
+        internal static void InitFeatures()
+        {
+            foreach (var meta in PluginsMetadata)
+            {
+                foreach (var feature in meta.Manifest.Features
+                    .SelectMany(f => f.Value.Select(o => (f.Key, o)))
+                    .Select(t => new Feature.Instance(meta, t.Key, t.o)))
+                {
+                    if (feature.TryGetDefiningPlugin(out var plugin) && plugin == null)
+                    { // this is a DefineFeature, so we want to initialize it early
+                        if (!feature.TryCreate(out var inst))
+                        {
+                            Logger.Features.Error($"Error evaluating {feature.Name}: {inst.InvalidMessage}");
                         }
                         else
                         {
-                            Logger.loader.Warn($"Ignoring {meta.Name}");
-                            ignore.Add(meta, new IgnoreReason(Reason.Conflict)
-                            {
-                                ReasonText = $"{meta2.Id}@{meta2.Version} conflicts with {meta.Id}",
-                                RelatedTo = meta2
-                            });
-                            break;
+                            meta.InternalFeatures.Add(inst);
                         }
                     }
-                }
-
-                if (ignore.TryGetValue(meta, out var reason))
-                {
-                    ignoredPlugins.Add(meta, reason);
-                    continue;
-                }
-                if (meta.Id != null)
-                    ids.Add(meta.Id);
-
-                resolved.Add(meta);
-            }
-
-            PluginsMetadata = resolved;
-        }
-
-        private static void FilterDisabled()
-        {
-            var enabled = new List<PluginMetadata>(PluginsMetadata.Count);
-
-            var disabled = DisabledConfig.Instance.DisabledModIds;
-            foreach (var meta in PluginsMetadata)
-            {
-                if (disabled.Contains(meta.Id ?? meta.Name))
-                    DisabledPlugins.Add(meta);
-                else
-                    enabled.Add(meta);
-            }
-
-            PluginsMetadata = enabled;
-        }
-
-        private static void FilterWithoutFiles()
-        {
-            var enabled = new List<PluginMetadata>(PluginsMetadata.Count);
-
-            foreach (var meta in PluginsMetadata)
-            {
-                var passed = true;
-                foreach (var file in meta.AssociatedFiles)
-                {
-                    if (!file.Exists)
-                    {
-                        passed = false;
-                        ignoredPlugins.Add(meta, new IgnoreReason(Reason.MissingFiles)
-                        {
-                            ReasonText = $"File {Utils.GetRelativePath(file.FullName, UnityGame.InstallPath)} (declared by {meta.Name}) does not exist"
-                        });
-                        Logger.loader.Warn($"File {Utils.GetRelativePath(file.FullName, UnityGame.InstallPath)}" +
-                            $" (declared by {meta.Name}) does not exist! Mod installation is incomplete, not loading it.");
-                        break;
+                    else
+                    { // this is literally any other feature, so we want to delay its initialization
+                        _ = meta.UnloadedFeatures.Add(feature);
                     }
                 }
-
-                if (passed)
-                    enabled.Add(meta);
             }
 
-            PluginsMetadata = enabled;
-        }
-
-        internal static void ComputeLoadOrder()
-        {
-            foreach (var plugin in PluginsMetadata)
-				Logger.loader.Debug(plugin.ToString());
-
-            static bool InsertInto(HashSet<PluginMetadata> root, PluginMetadata meta, bool isRoot = false)
-            { // this is slow, and hella recursive
-                bool inserted = false;
-                foreach (var sr in root)
+            // at this point we have pre-initialized all features, so we can go ahead and use them to add stuff to the dep resolver
+            foreach (var meta in PluginsMetadata)
+            {
+                foreach (var feature in meta.UnloadedFeatures)
                 {
-                    inserted = inserted || InsertInto(sr.Dependencies, meta);
-
-                    if (meta.Id != null)
+                    if (feature.TryGetDefiningPlugin(out var plugin))
                     {
-                        if (sr.Manifest.Dependencies.ContainsKey(meta.Id))
-                            inserted = inserted || sr.Dependencies.Add(meta);
-                        else if (sr.Manifest.LoadAfter.Contains(meta.Id))
-                            inserted = inserted || sr.LoadsAfter.Add(meta);
-                    }
-                    if (sr.Id != null)
-                        if (meta.Manifest.LoadBefore.Contains(sr.Id))
-                            inserted = inserted || sr.LoadsAfter.Add(meta);
-                }
-
-                if (isRoot)
-                {
-                    foreach (var sr in root)
-                    {
-                        InsertInto(meta.Dependencies, sr);
-
-                        if (sr.Id != null)
-                        {
-                            if (meta.Manifest.Dependencies.ContainsKey(sr.Id))
-                                meta.Dependencies.Add(sr);
-                            else if (meta.Manifest.LoadAfter.Contains(sr.Id))
-                                meta.LoadsAfter.Add(sr);
+                        if (plugin != meta && plugin != null)
+                        { // if the feature is not applied to the defining feature
+                            _ = meta.LoadsAfter.Add(plugin);
                         }
-                        if (meta.Id != null)
-                            if (sr.Manifest.LoadBefore.Contains(meta.Id))
-                                meta.LoadsAfter.Add(sr);
-                    }
 
-                    root.Add(meta);
-                }
-
-                return inserted;
-            }
-
-            var pluginTree = new HashSet<PluginMetadata>();
-            foreach (var meta in PluginsMetadata)
-                InsertInto(pluginTree, meta, true);
-
-            static void DeTree(List<PluginMetadata> into, HashSet<PluginMetadata> tree)
-            {
-                foreach (var st in tree)
-                    if (!into.Contains(st))
-                    {
-                        DeTree(into, st.Dependencies);
-                        DeTree(into, st.LoadsAfter);
-                        into.Add(st);
-                    }
-            }
-
-            PluginsMetadata = new List<PluginMetadata>();
-            DeTree(PluginsMetadata, pluginTree);
-
-			Logger.loader.Debug(string.Join(", ", PluginsMetadata.Select(p => p.ToString())));
-        }
-
-        internal static void ResolveDependencies()
-        {
-            var metadata = new List<PluginMetadata>();
-            var pluginsToLoad = new Dictionary<string, Version>();
-            var disabledLookup = DisabledPlugins.NonNull(m => m.Id).ToDictionary(m => m.Id, m => m.Version);
-            foreach (var meta in PluginsMetadata)
-            {
-                var missingDeps = new List<(string id, Range version, bool disabled)>();
-                foreach (var dep in meta.Manifest.Dependencies)
-                {
-                    Logger.loader.Debug($"Looking for dependency {dep.Key} with version range {dep.Value.Intersect(new SemVer.Range("*.*.*"))}");
-
-                    if (pluginsToLoad.ContainsKey(dep.Key) && dep.Value.IsSatisfied(pluginsToLoad[dep.Key]))
-                        continue;
-
-                    if (disabledLookup.ContainsKey(dep.Key) && dep.Value.IsSatisfied(disabledLookup[dep.Key]))
-                    {
-                        Logger.loader.Warn($"Dependency {dep.Key} was found, but disabled. Disabling {meta.Name} too.");
-                        missingDeps.Add((dep.Key, dep.Value, true));
+                        plugin?.CreateFeaturesWhenLoaded.Add(feature);
                     }
                     else
                     {
-                        Logger.loader.Warn($"{meta.Name} is missing dependency {dep.Key}@{dep.Value}");
-                        missingDeps.Add((dep.Key, dep.Value, false));
+                        Logger.Features.Warn($"No such feature {feature.Name}");
                     }
                 }
-
-                if (missingDeps.Count == 0)
-                {
-                    metadata.Add(meta);
-                    if (meta.Id != null)
-                        pluginsToLoad.Add(meta.Id, meta.Version);
-                }
-                else if (missingDeps.Any(t => !t.disabled))
-                { // missing deps
-                    ignoredPlugins.Add(meta, new IgnoreReason(Reason.Dependency)
-                    {
-                        ReasonText = $"Missing dependencies {string.Join(", ", missingDeps.Where(t => !t.disabled).Select(t => $"{t.id}@{t.version}").ToArray())}"
-                    });
-                }
-                else
-                {
-                    DisabledPlugins.Add(meta);
-                    DisabledConfig.Instance.DisabledModIds.Add(meta.Id ?? meta.Name);
-                }
-            }
-
-            DisabledConfig.Instance.Changed();
-            PluginsMetadata = metadata;
-        }
-
-		internal static void InitFeatures()
-		{
-			var parsedFeatures = PluginsMetadata.Select(m =>
-				(metadata: m,
-					features: m.Manifest.Features.Select(feature =>
-						(feature, parsed: Ref.Create<Feature.FeatureParse?>(null))
-					).ToList()
-				)
-			).ToList();
-
-			while (DefineFeature.NewFeature)
-			{
-				DefineFeature.NewFeature = false;
-
-				foreach (var (metadata, features) in parsedFeatures)
-					for (var i = 0; i < features.Count; i++)
-					{
-						var feature = features[i];
-
-						var success = Feature.TryParseFeature(feature.feature, metadata, out var featureObj,
-							out var exception, out var valid, out var parsed, feature.parsed.Value);
-
-						if (!success && !valid && featureObj == null && exception == null) // no feature of type found
-							feature.parsed.Value = parsed;
-						else if (success)
-						{
-							if (valid && featureObj.StoreOnPlugin)
-								metadata.InternalFeatures.Add(featureObj);
-							else if (!valid)
-								Logger.features.Warn(
-									$"Feature not valid on {metadata.Name}: {featureObj.InvalidMessage}");
-							features.RemoveAt(i--);
-						}
-						else
-						{
-							Logger.features.Error($"Error parsing feature definition on {metadata.Name}");
-							Logger.features.Error(exception);
-							features.RemoveAt(i--);
-						}
-					}
-
-				foreach (var plugin in PluginsMetadata)
-                    foreach (var feature in plugin.Features)
-                        feature.Evaluate();
-            }
-
-            foreach (var plugin in parsedFeatures)
-            {
-                if (plugin.features.Count <= 0) continue;
-
-                Logger.features.Warn($"On plugin {plugin.metadata.Name}:");
-                foreach (var feature in plugin.features)
-                    Logger.features.Warn($"    Feature not found with name {feature.feature}");
             }
         }
 
         internal static void ReleaseAll(bool full = false)
         {
             if (full)
-                ignoredPlugins = new Dictionary<PluginMetadata, IgnoreReason>();
+            {
+                ignoredPlugins = [];
+            }
             else
             {
                 foreach (var m in PluginsMetadata)
@@ -802,25 +825,26 @@ namespace IPA.Loader
                 { // clean them up so we can still use the metadata for updates
                     m.InternalFeatures.Clear();
                     m.PluginType = null;
-                    m.Assembly = null;
+                    m.Assembly = null!;
                 }
             }
-            PluginsMetadata = new List<PluginMetadata>();
-            DisabledPlugins = new List<PluginMetadata>();
+            PluginsMetadata = [];
+            DisabledPlugins = [];
             Feature.Reset();
             GC.Collect();
+            GC.WaitForPendingFinalizers();
         }
 
         internal static void Load(PluginMetadata meta)
         {
-            if (meta.Assembly == null && meta.PluginType != null)
+            if (meta is { Assembly: null, PluginType: not null })
                 meta.Assembly = Assembly.LoadFrom(meta.File.FullName);
         }
 
-        internal static PluginExecutor InitPlugin(PluginMetadata meta, IEnumerable<PluginMetadata> alreadyLoaded)
+        internal static PluginExecutor? InitPlugin(PluginMetadata meta, IEnumerable<PluginMetadata> alreadyLoaded)
         {
-            if (meta.Manifest.GameVersion != UnityGame.GameVersion)
-                Logger.loader.Warn($"Mod {meta.Name} developed for game version {meta.Manifest.GameVersion}, so it may not work properly.");
+            if (meta.Manifest.GameVersion is { } gv && gv != UnityGame.GameVersion)
+                Logger.Loader.Warn($"Mod {meta.Name} developed for game version {gv}, so it may not work properly.");
 
             if (meta.IsSelf)
                 return new PluginExecutor(meta, PluginExecutor.Special.Self);
@@ -854,63 +878,69 @@ namespace IPA.Loader
             if (meta.IsBare)
                 return new PluginExecutor(meta, PluginExecutor.Special.Bare);
 
+            var initTimer = Stopwatch.StartNew();
             Load(meta);
-
-            foreach (var feature in meta.Features)
-            {
-                if (!feature.BeforeLoad(meta))
-                {
-                    Logger.loader.Warn(
-                        $"Feature {feature?.GetType()} denied plugin {meta.Name} from loading! {feature?.InvalidMessage}");
-                    ignoredPlugins.Add(meta, new IgnoreReason(Reason.Feature)
-                    {
-                        ReasonText = $"Denied in {nameof(Feature.BeforeLoad)} of feature {feature?.GetType()}:\n\t{feature?.InvalidMessage}"
-                    });
-                    return null;
-                }
-            }
+            var assemblyMs = initTimer.Elapsed.TotalMilliseconds;
+            double delegateMs = 0, createMs = 0;
 
             PluginExecutor exec;
             try
             {
                 exec = new PluginExecutor(meta);
+                delegateMs = initTimer.Elapsed.TotalMilliseconds - assemblyMs;
             }
             catch (Exception e)
             {
-                Logger.loader.Error($"Error creating executor for {meta.Name}");
-                Logger.loader.Error(e);
+                Logger.Loader.Error($"Error creating executor for {meta.Name}");
+                Logger.Loader.Error(e);
                 return null;
             }
 
             foreach (var feature in meta.Features)
             {
-                if (!feature.BeforeInit(meta))
+                try
                 {
-                    Logger.loader.Warn(
-                        $"Feature {feature?.GetType()} denied plugin {meta.Name} from initializing! {feature?.InvalidMessage}");
-                    ignoredPlugins.Add(meta, new IgnoreReason(Reason.Feature)
-                    {
-                        ReasonText = $"Denied in {nameof(Feature.BeforeInit)} of feature {feature?.GetType()}:\n\t{feature?.InvalidMessage}"
-                    });
-                    return null;
+                    feature.BeforeInit(meta);
+                }
+                catch (Exception e)
+                {
+                    Logger.Loader.Critical($"Feature errored in {nameof(Feature.BeforeInit)}:");
+                    Logger.Loader.Critical(e);
                 }
             }
-                
+
             try
             {
+                var beforeCreate = initTimer.Elapsed.TotalMilliseconds;
                 exec.Create();
+                createMs = initTimer.Elapsed.TotalMilliseconds - beforeCreate;
             }
             catch (Exception e)
             {
-                Logger.loader.Error($"Could not init plugin {meta.Name}");
-                Logger.loader.Error(e);
+                Logger.Loader.Error($"Could not init plugin {meta.Name}");
+                Logger.Loader.Error(e);
                 ignoredPlugins.Add(meta, new IgnoreReason(Reason.Error)
                 {
-                    ReasonText = "Error ocurred while initializing",
+                    ReasonText = "Error occurred while initializing",
                     Error = e
                 });
                 return null;
             }
+
+            // TODO: make this new features system behave better wrt DynamicInit plugins
+            foreach (var feature in meta.CreateFeaturesWhenLoaded)
+            {
+                if (!feature.TryCreate(out var inst))
+                {
+                    Logger.Features.Warn($"Could not create instance of feature {feature.Name}: {inst.InvalidMessage}");
+                }
+                else
+                {
+                    feature.AppliedTo.InternalFeatures.Add(inst);
+                    _ = feature.AppliedTo.UnloadedFeatures.Remove(feature);
+                }
+            }
+            meta.CreateFeaturesWhenLoaded.Clear(); // if a plugin is loaded twice, for the moment, we don't want to create the feature twice
 
             foreach (var feature in meta.Features)
                 try
@@ -919,33 +949,39 @@ namespace IPA.Loader
                 }
                 catch (Exception e)
                 {
-                    Logger.loader.Critical($"Feature errored in {nameof(Feature.AfterInit)}: {e}");
+                    Logger.Loader.Critical($"Feature errored in {nameof(Feature.AfterInit)}:");
+                    Logger.Loader.Critical(e);
                 }
 
+            var totalMs = initTimer.Elapsed.TotalMilliseconds;
+            if (totalMs >= 50)
+                Logger.Loader.Info($"[Timing] Init {meta.Name}: {totalMs:F1} ms (assembly {assemblyMs:F1}, delegates {delegateMs:F1}, create {createMs:F1}, features/other {totalMs - assemblyMs - delegateMs - createMs:F1})");
             return exec;
         }
 
-        internal static bool IsFirstLoadComplete { get; private set; } = false;
-
         internal static List<PluginExecutor> LoadPlugins()
         {
-            InitFeatures();
             DisabledPlugins.ForEach(Load); // make sure they get loaded into memory so their metadata and stuff can be read more easily
 
-            var list = new List<PluginExecutor>();
             var loaded = new HashSet<PluginMetadata>();
+            var list = new List<PluginExecutor>();
             foreach (var meta in PluginsMetadata)
             {
-                var exec = InitPlugin(meta, loaded);
-                if (exec != null)
+                try
                 {
-                    list.Add(exec);
-                    loaded.Add(meta);
+                    var exec = InitPlugin(meta, loaded);
+                    if (exec != null)
+                    {
+                        list.Add(exec);
+                        _ = loaded.Add(meta);
+                    }
+                }
+                catch (Exception e)
+                {
+                    Logger.Default.Critical($"Uncaught exception while loading plugin {meta.Name}:");
+                    Logger.Default.Critical(e);
                 }
             }
-
-            // TODO: should this be somewhere else?
-            IsFirstLoadComplete = true;
 
             return list;
         }

@@ -1,13 +1,15 @@
-﻿using IPA.Config;
+﻿#nullable enable
+using BepInEx;
+using IPA.Config;
+using IPA.Utilities.Async;
 using System;
+using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Threading;
-using BepInEx;
 using UnityEngine;
-#if NET3
-using Path = Net3_Proxy.Path;
-#endif
 
 namespace IPA.Utilities
 {
@@ -16,59 +18,44 @@ namespace IPA.Utilities
     /// </summary>
     public static class UnityGame
     {
-        private static AlmostVersion _gameVersion;
+        private static AlmostVersion? _gameVersion;
+
         /// <summary>
         /// Provides the current game version.
         /// </summary>
         /// <value>the SemVer version of the game</value>
-        public static AlmostVersion GameVersion => _gameVersion ?? (_gameVersion = new AlmostVersion(ApplicationVersionProxy));
-
-        internal static void SetEarlyGameVersion(AlmostVersion ver)
+        public static AlmostVersion GameVersion
         {
-            _gameVersion = ver;
-            Logging.Logger.log.Debug($"GameVersion set early to {ver}");
-        }
-        private static string ApplicationVersionProxy => Application.version;
-        internal static void EnsureRuntimeGameVersion()
-        {
-            try
+            get
             {
-                var rtVer = new AlmostVersion(ApplicationVersionProxy);
-                if (!rtVer.Equals(_gameVersion)) // this actually uses stricter equality than == for AlmostVersion
+                if (_gameVersion == null)
                 {
-                    Logging.Logger.log.Warn($"Early version {_gameVersion} parsed from game files doesn't match runtime version {rtVer}!");
-                    _gameVersion = rtVer;
+                    _gameVersion = new(Application.version);
                 }
-            }
-            catch (MissingMethodException e)
-            {
-                Logging.Logger.log.Error("Application.version was not found! Cannot check early parsed version");
-                if (SelfConfig.Debug_.ShowHandledErrorStackTraces_)
-                    Logging.Logger.log.Error(e);
+
+                if (_gameVersion.StorageMode != AlmostVersion.StoredAs.SemVer)
+                {
+                    _gameVersion = new(_gameVersion.StringValue.Split('_')[0]);
+                }
+
+                return _gameVersion;
             }
         }
 
-        internal static bool IsGameVersionBoundary { get; private set; }
-        internal static AlmostVersion OldVersion { get; private set; }
-        internal static void CheckGameVersionBoundary()
-        {
-            var gameVer = GameVersion;
-            var lastVerS = SelfConfig.LastGameVersion_;
-            OldVersion = lastVerS != null ? new AlmostVersion(lastVerS, gameVer) : null;
-
-            IsGameVersionBoundary = OldVersion != null && gameVer != OldVersion;
-
-            SelfConfig.Instance.LastGameVersion = gameVer.ToString();
-        }
-
-        private static Thread mainThread;
+        private static Thread? mainThread;
         /// <summary>
         /// Checks if the currently running code is running on the Unity main thread.
         /// </summary>
         /// <value><see langword="true"/> if the curent thread is the Unity main thread, <see langword="false"/> otherwise</value>
-        public static bool OnMainThread => Thread.CurrentThread.ManagedThreadId == mainThread?.ManagedThreadId;
+        public static bool OnMainThread => Environment.CurrentManagedThreadId == mainThread?.ManagedThreadId;
 
-        internal static void SetMainThread() 
+        /// <summary>
+        /// Asynchronously switches the current execution context to the Unity main thread.
+        /// </summary>
+        /// <returns>An awaitable which causes any following code to execute on the main thread.</returns>
+        public static SwitchToUnityMainThreadAwaitable SwitchToMainThreadAsync() => default;
+
+        internal static void SetMainThread()
             => mainThread = Thread.CurrentThread;
 
         /// <summary>
@@ -85,6 +72,7 @@ namespace IPA.Utilities
             /// </summary>
             Other
         }
+
         private static Release? _releaseCache;
         /// <summary>
         /// Gets the <see cref="Release"/> type of this installation of Beat Saber
@@ -93,15 +81,13 @@ namespace IPA.Utilities
         /// This only gives a
         /// </remarks>
         /// <value>the type of release this is</value>
-        public static Release ReleaseType => (_releaseCache ?? (_releaseCache = CheckIsSteam() ? Release.Steam : Release.Other)).Value;
+        public static Release ReleaseType => _releaseCache ??= CheckIsSteam() ? Release.Steam : Release.Other;
 
-        private static string _installRoot;
-
-		/// <summary>
-		/// Gets the path to the game's install directory.
-		/// </summary>
-		/// <value>the path of the game install directory</value>
-		public static string InstallPath => Paths.GameRootPath;
+        /// <summary>
+        /// Gets the path to the game's install directory.
+        /// </summary>
+        /// <value>the path of the game install directory</value>
+        public static string InstallPath => Paths.GameRootPath;
 
         /// <summary>
         /// The path to the `Libs` folder. Use only if necessary.
@@ -129,6 +115,57 @@ namespace IPA.Utilities
             var installDirInfo = new DirectoryInfo(InstallPath);
             return installDirInfo.Parent?.Name == "common"
                 && installDirInfo.Parent?.Parent?.Name == "steamapps";
+        }
+    }
+
+    /// <summary>
+    /// An awaitable which, when awaited, switches the current context to the Unity main thread.
+    /// </summary>
+    /// <seealso cref="UnityGame.SwitchToMainThreadAsync"/>
+    public struct SwitchToUnityMainThreadAwaitable
+    {
+        /// <summary>
+        /// Gets the awaiter for this awaitable.
+        /// </summary>
+        /// <returns>The awaiter for this awaitable.</returns>
+        public readonly SwitchToUnityMainThreadAwaiter GetAwaiter() => default;
+    }
+
+    /// <summary>
+    /// An awaiter which, when awaited, switches the current context to the Unity main thread.
+    /// </summary>
+    /// <seealso cref="UnityGame.SwitchToMainThreadAsync"/>
+    public readonly struct SwitchToUnityMainThreadAwaiter : INotifyCompletion, ICriticalNotifyCompletion
+    {
+        private static readonly ContextCallback InvokeAction = static o => ((Action)o!)();
+
+        /// <summary>
+        /// Gets whether or not this awaiter is completed.
+        /// </summary>
+        public readonly bool IsCompleted => UnityGame.OnMainThread;
+
+        /// <summary>
+        /// Gets the result of this awaiter.
+        /// </summary>
+        public readonly void GetResult() { }
+
+        /// <summary>
+        /// Registers a continuation to be called when this awaiter finishes.
+        /// </summary>
+        /// <param name="continuation">The continuation.</param>
+        public readonly void OnCompleted(Action continuation)
+        {
+            var ec = ExecutionContext.Capture();
+            UnityMainThreadTaskScheduler.Default.QueueAction(() => ExecutionContext.Run(ec, InvokeAction, continuation));
+        }
+
+        /// <summary>
+        /// Registers a continuation to be called when this awaiter finishes, without capturing the execution context.
+        /// </summary>
+        /// <param name="continuation">The continuation.</param>
+        public readonly void UnsafeOnCompleted(Action continuation)
+        {
+            UnityMainThreadTaskScheduler.Default.QueueAction(continuation);
         }
     }
 }

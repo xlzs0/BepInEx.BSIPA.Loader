@@ -12,22 +12,13 @@ namespace IPA
     /// <seealso cref="OnStartAttribute"/>
     /// <seealso cref="OnExitAttribute"/>
     [AttributeUsage(AttributeTargets.Class, AllowMultiple = false, Inherited = false)]
-    public sealed class PluginAttribute : Attribute
+    public sealed class PluginAttribute(RuntimeOptions runtimeOptions) : Attribute
     {
         /// <summary>
         /// The <see cref="IPA.RuntimeOptions"/> passed into the constructor of this attribute.
         /// </summary>
         // whenever this changes, PluginLoader.LoadMetadata must also change
-        public RuntimeOptions RuntimeOptions { get; }
-        /// <summary>
-        /// Initializes a <see cref="PluginAttribute"/> with the given <see cref="IPA.RuntimeOptions"/>
-        /// to indicate the runtime capabilities of the plugin.
-        /// </summary>
-        /// <param name="runtimeOptions">the options to use for this plugin</param>
-        public PluginAttribute(RuntimeOptions runtimeOptions)
-        {
-            RuntimeOptions = runtimeOptions;
-        }
+        public RuntimeOptions RuntimeOptions { get; } = runtimeOptions;
     }
 
     /// <summary>

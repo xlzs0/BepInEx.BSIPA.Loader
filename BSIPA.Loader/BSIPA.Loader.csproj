@@ -1,186 +1,43 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
-<Project ToolsVersion="15.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
-  <Import Project="$(MSBuildExtensionsPath)\$(MSBuildToolsVersion)\Microsoft.Common.props" Condition="Exists('$(MSBuildExtensionsPath)\$(MSBuildToolsVersion)\Microsoft.Common.props')" />
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
   <PropertyGroup>
-    <Configuration Condition=" '$(Configuration)' == '' ">Debug</Configuration>
-    <Platform Condition=" '$(Platform)' == '' ">AnyCPU</Platform>
-    <ProjectGuid>{ABD866BA-808F-416F-A9A5-88100A76A7A1}</ProjectGuid>
-    <OutputType>Library</OutputType>
-    <AppDesignerFolder>Properties</AppDesignerFolder>
-    <RootNamespace>BSIPA.Loader</RootNamespace>
-    <AssemblyName>BSIPA.Loader</AssemblyName>
-    <TargetFrameworkVersion>v4.6.2</TargetFrameworkVersion>
-    <FileAlignment>512</FileAlignment>
+    <TargetFramework>net472</TargetFramework>
     <Deterministic>true</Deterministic>
-    <TargetFrameworkProfile />
-  </PropertyGroup>
-  <PropertyGroup Condition=" '$(Configuration)|$(Platform)' == 'Debug|AnyCPU' ">
-    <DebugSymbols>false</DebugSymbols>
-    <DebugType>none</DebugType>
-    <Optimize>false</Optimize>
-    <OutputPath>..\bin\plugins\BSIPA\</OutputPath>
-    <DefineConstants>DEBUG;TRACE</DefineConstants>
-    <ErrorReport>prompt</ErrorReport>
-    <WarningLevel>4</WarningLevel>
-    <LangVersion>8</LangVersion>
+    <LangVersion>latest</LangVersion>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-    <Prefer32Bit>false</Prefer32Bit>
+    <DefineConstants>$(DefineConstants);NET4</DefineConstants>
+    <RootNamespace>IPA.Loader</RootNamespace>
+    <AssemblyName>IPA.Loader</AssemblyName>
   </PropertyGroup>
-  <PropertyGroup Condition=" '$(Configuration)|$(Platform)' == 'Release|AnyCPU' ">
-    <DebugType>none</DebugType>
-    <Optimize>true</Optimize>
-    <OutputPath>..\bin\plugins\BSIPA\</OutputPath>
-    <DefineConstants>TRACE</DefineConstants>
-    <ErrorReport>prompt</ErrorReport>
-    <WarningLevel>4</WarningLevel>
-    <LangVersion>8</LangVersion>
-    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-    <Prefer32Bit>false</Prefer32Bit>
-  </PropertyGroup>
+
   <ItemGroup>
-    <Reference Include="0Harmony">
-      <HintPath>..\..\BepInEx\bin\0Harmony.dll</HintPath>
-      <Private>False</Private>
-    </Reference>
-    <Reference Include="BepInEx">
-      <HintPath>..\..\BepInEx\bin\BepInEx.dll</HintPath>
-      <Private>False</Private>
-    </Reference>
-    <Reference Include="BepInEx.Harmony">
-      <HintPath>..\..\BepInEx\bin\BepInEx.Harmony.dll</HintPath>
-      <Private>False</Private>
-    </Reference>
-    <Reference Include="Ionic.Zip, Version=1.9.1.8, Culture=neutral, PublicKeyToken=edbe51ad942a3f5c, processorArchitecture=MSIL">
-      <HintPath>..\packages\Ionic.Zip.1.9.1.8\lib\Ionic.Zip.dll</HintPath>
-      <Private>True</Private>
-    </Reference>
-    <Reference Include="Microsoft.CSharp" />
-    <Reference Include="Mono.Cecil, Version=0.10.4.0, Culture=neutral, PublicKeyToken=50cebf1cceb9d05e, processorArchitecture=MSIL">
-      <HintPath>..\packages\Mono.Cecil.0.10.4\lib\net40\Mono.Cecil.dll</HintPath>
-      <Private>False</Private>
-    </Reference>
-    <Reference Include="Mono.Cecil.Mdb, Version=0.10.4.0, Culture=neutral, PublicKeyToken=50cebf1cceb9d05e, processorArchitecture=MSIL">
-      <HintPath>..\packages\Mono.Cecil.0.10.4\lib\net40\Mono.Cecil.Mdb.dll</HintPath>
-      <Private>False</Private>
-    </Reference>
-    <Reference Include="Mono.Cecil.Pdb, Version=0.10.4.0, Culture=neutral, PublicKeyToken=50cebf1cceb9d05e, processorArchitecture=MSIL">
-      <HintPath>..\packages\Mono.Cecil.0.10.4\lib\net40\Mono.Cecil.Pdb.dll</HintPath>
-      <Private>False</Private>
-    </Reference>
-    <Reference Include="Mono.Cecil.Rocks, Version=0.10.4.0, Culture=neutral, PublicKeyToken=50cebf1cceb9d05e, processorArchitecture=MSIL">
-      <HintPath>..\packages\Mono.Cecil.0.10.4\lib\net40\Mono.Cecil.Rocks.dll</HintPath>
-      <Private>False</Private>
-    </Reference>
-    <Reference Include="Newtonsoft.Json, Version=12.0.0.0, Culture=neutral, PublicKeyToken=30ad4fe6b2a6aeed, processorArchitecture=MSIL">
-      <HintPath>..\packages\Newtonsoft.Json.12.0.3\lib\net45\Newtonsoft.Json.dll</HintPath>
-    </Reference>
-    <Reference Include="SemVer, Version=1.2.2.0, Culture=neutral, PublicKeyToken=a89bb7dc6f7a145c, processorArchitecture=MSIL">
-      <HintPath>..\packages\SemanticVersioning.1.2.2\lib\net45\SemVer.dll</HintPath>
-    </Reference>
-    <Reference Include="System" />
-    <Reference Include="System.Core" />
-    <Reference Include="System.ValueTuple, Version=4.0.3.0, Culture=neutral, PublicKeyToken=cc7b13ffcd2ddd51, processorArchitecture=MSIL">
-      <HintPath>..\packages\System.ValueTuple.4.5.0\lib\net461\System.ValueTuple.dll</HintPath>
-    </Reference>
-    <Reference Include="System.Xml.Linq" />
-    <Reference Include="System.Xml" />
-    <Reference Include="UnityEngine">
-      <HintPath>G:\Games\Beat Saber\Beat Saber_Data\Managed\UnityEngine.dll</HintPath>
-      <Private>False</Private>
-    </Reference>
-    <Reference Include="UnityEngine.CoreModule">
-      <HintPath>G:\Games\Beat Saber\Beat Saber_Data\Managed\UnityEngine.CoreModule.dll</HintPath>
-      <Private>False</Private>
-    </Reference>
+    <None Include="$(ProjectName).csproj.user" Condition="Exists('$(ProjectName).csproj.user')" />
   </ItemGroup>
+
+  <ItemDefinitionGroup>
+    <Reference SpecificVersion="False" Private="False" />
+  </ItemDefinitionGroup>
+
   <ItemGroup>
-    <Compile Include="Config\Config.cs" />
-    <Compile Include="Config\ConfigRuntime.cs" />
-    <Compile Include="Config\Data\List.cs" />
-    <Compile Include="Config\Data\Map.cs" />
-    <Compile Include="Config\Data\Primitives.cs" />
-    <Compile Include="Config\Data\Value.cs" />
-    <Compile Include="Config\IConfigProvider.cs" />
-    <Compile Include="Config\IConfigStore.cs" />
-    <Compile Include="Config\IniFile.cs" />
-    <Compile Include="Config\ModPrefs.cs" />
-    <Compile Include="Config\Providers\JsonConfigProvider.cs" />
-    <Compile Include="Config\SelfConfig.cs" />
-    <Compile Include="Config\Stores\Attributes.cs" />
-    <Compile Include="Config\Stores\CollectionConverter.cs" />
-    <Compile Include="Config\Stores\Converters.cs" />
-    <Compile Include="Config\Stores\CustomObjectConverter.cs" />
-    <Compile Include="Config\Stores\GeneratedStoreCollections.cs" />
-    <Compile Include="Config\Stores\GeneratedStoreImpl\ConversionDelegates.cs" />
-    <Compile Include="Config\Stores\GeneratedStoreImpl\Correction.cs" />
-    <Compile Include="Config\Stores\GeneratedStoreImpl\Deserialization.cs" />
-    <Compile Include="Config\Stores\GeneratedStoreImpl\GeneratedStoreImpl.cs" />
-    <Compile Include="Config\Stores\GeneratedStoreImpl\IGeneratedStore.cs" />
-    <Compile Include="Config\Stores\GeneratedStoreImpl\MakeCreator.cs" />
-    <Compile Include="Config\Stores\GeneratedStoreImpl\ObjectStructure.cs" />
-    <Compile Include="Config\Stores\GeneratedStoreImpl\Serialization.cs" />
-    <Compile Include="Config\Stores\GeneratedStoreImpl\Utility.cs" />
-    <Compile Include="Config\Stores\GeneratedStorePublicInterface.cs" />
-    <Compile Include="Config\Stores\ValueConverter.cs" />
-    <Compile Include="JsonConverters\AlmostVersionConverter.cs" />
-    <Compile Include="JsonConverters\MultilineStringConverter.cs" />
-    <Compile Include="JsonConverters\SemverRangeConverter.cs" />
-    <Compile Include="JsonConverters\SemverVersionConverter.cs" />
-    <Compile Include="Loader\CannotRuntimeDisableException.cs" />
-    <Compile Include="Loader\Composite\CompositeBSPlugin.cs" />
-    <Compile Include="Loader\Composite\CompositeIPAPlugin.cs" />
-    <Compile Include="Loader\DisabledConfig.cs" />
-    <Compile Include="Loader\Features\ConfigProviderFeature.cs" />
-    <Compile Include="Loader\Features\DefineFeature.cs" />
-    <Compile Include="Loader\Features\Feature.cs" />
-    <Compile Include="Loader\Features\InitInjectorFeature.cs" />
-    <Compile Include="Loader\Features\NoUpdateFeature.cs" />
-    <Compile Include="Loader\Features\PrintFeature.cs" />
-    <Compile Include="Loader\LibLoader.cs" />
-    <Compile Include="Loader\PluginComponent.cs" />
-    <Compile Include="Loader\PluginExecutor.cs" />
-    <Compile Include="Loader\PluginInitInjector.cs" />
-    <Compile Include="Loader\PluginLoader.cs" />
-    <Compile Include="Loader\PluginManager.cs" />
-    <Compile Include="Loader\PluginManifest.cs" />
-    <Compile Include="Loader\PluginMetadata.cs" />
-    <Compile Include="Loader\StateTransitionTransaction.cs" />
-    <Compile Include="Logging\Logger.cs" />
-    <Compile Include="Logging\LogPrinter.cs" />
-    <Compile Include="Logging\Printers\ColoredConsolePrinter.cs" />
-    <Compile Include="Logging\Printers\ColorlessConsolePrinter.cs" />
-    <Compile Include="Logging\Printers\GlobalLogFilePrinter.cs" />
-    <Compile Include="Logging\Printers\GZFilePrinter.cs" />
-    <Compile Include="Logging\Printers\PluginLogFilePrinter.cs" />
-    <Compile Include="Logging\Printers\PluginSubLogPrinter.cs" />
-    <Compile Include="Logging\StandardLogger.cs" />
-    <Compile Include="PluginInterfaces\Attributes\LifecycleAttributes.cs" />
-    <Compile Include="PluginInterfaces\Attributes\PluginAttribute.cs" />
-    <Compile Include="PluginInterfaces\IPA\IEnhancedPlugin.cs" />
-    <Compile Include="PluginInterfaces\IPA\IPlugin.cs" />
-    <Compile Include="Properties\AssemblyInfo.cs" />
-    <Compile Include="Updating\BeatMods\ApiEndpoint.cs" />
-    <Compile Include="Updating\BeatMods\Updater.cs" />
-    <Compile Include="Utilities\Accessor.cs" />
-    <Compile Include="Utilities\AlmostVersion.cs" />
-    <Compile Include="Utilities\Async\Coroutines.cs" />
-    <Compile Include="Utilities\Async\SingleCreationValueCache.cs" />
-    <Compile Include="Utilities\Async\SingleThreadTaskScheduler.cs" />
-    <Compile Include="Utilities\Async\Synchronization.cs" />
-    <Compile Include="Utilities\Async\UnityMainThreadTaskScheduler.cs" />
-    <Compile Include="Utilities\EnumerableExtensions.cs" />
-    <Compile Include="Utilities\Extensions.cs" />
-    <Compile Include="Utilities\Ref.cs" />
-    <Compile Include="Utilities\ReflectionUtil.cs" />
-    <Compile Include="Utilities\UnityGame.cs" />
-    <Compile Include="Utilities\Utils.cs" />
+    <Reference Include="0Harmony" HintPath="$(BeatSaberDir)\BepInEx\core\0Harmony.dll" />
+    <Reference Include="BepInEx" HintPath="$(BeatSaberDir)\BepInEx\core\BepInEx.dll" />
+    
+    <!-- <Reference Include="BepInEx.Harmony" HintPath="$(BeatSaberDir)\BepInEx\core\BepInEx.Harmony.dll" /> -->
+    <Reference Include="Mono.Cecil" HintPath="$(BeatSaberDir)\BepInEx\core\Mono.Cecil.dll" />
+    <Reference Include="Mono.Cecil.Mdb" HintPath="$(BeatSaberDir)\BepInEx\core\Mono.Cecil.Mdb.dll" />
+    <Reference Include="Mono.Cecil.Pdb" HintPath="$(BeatSaberDir)\BepInEx\core\Mono.Cecil.Pdb.dll" />
+    <Reference Include="Mono.Cecil.Rocks" HintPath="$(BeatSaberDir)\BepInEx\core\Mono.Cecil.Rocks.dll" />
+    
+    <Reference Include="Newtonsoft.Json" HintPath="$(BeatSaberDir)\Beat Saber_Data\Managed\Newtonsoft.Json.dll" Private="True" />
+
+    <Reference Include="UnityEngine" HintPath="$(BeatSaberDir)\Beat Saber_Data\Managed\UnityEngine.dll" />
+    <Reference Include="UnityEngine.CoreModule" HintPath="$(BeatSaberDir)\Beat Saber_Data\Managed\UnityEngine.CoreModule.dll" Publicize="True" />
   </ItemGroup>
+
   <ItemGroup>
     <EmbeddedResource Include="Loader\description.md" />
     <EmbeddedResource Include="Loader\manifest.json" />
+    <PackageReference Include="Hive.Versioning.Standalone" Version="0.1.0-gh944.1" />
+    <ProjectReference Include="..\SemVer\SemVer.csproj" />
   </ItemGroup>
-  <ItemGroup>
-    <None Include="packages.config" />
-  </ItemGroup>
-  <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
 </Project>

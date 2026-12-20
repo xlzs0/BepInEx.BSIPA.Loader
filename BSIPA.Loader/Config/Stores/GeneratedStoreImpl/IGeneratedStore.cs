@@ -1,4 +1,5 @@
-﻿using IPA.Logging;
+﻿#nullable enable
+using IPA.Logging;
 using System;
 using System.Collections.Generic;
 using System.Reflection;
@@ -6,10 +7,6 @@ using System.Threading;
 using System.Runtime.CompilerServices;
 using System.ComponentModel;
 using IPA.Config.Data;
-#if NET3
-using Net3_Proxy;
-using Array = Net3_Proxy.Array;
-#endif
 
 [assembly: InternalsVisibleTo(IPA.Config.Stores.GeneratedStore.AssemblyVisibilityTarget)]
 
@@ -39,45 +36,34 @@ namespace IPA.Config.Stores
             PropertyChangedEventHandler PropertyChangedEvent { get; }
         }
 
-        internal class Impl : IConfigStore
+        internal class Impl(IGeneratedStore store) : IConfigStore
         {
-            private readonly IGeneratedStore generated;
-            private bool inChangeTransaction = false;
-            //private bool changedInTransaction = false;
+            private readonly IGeneratedStore generated = store;
+            private long enteredTransactions;
 
-            internal static ConstructorInfo Ctor = typeof(Impl).GetConstructor(new[] { typeof(IGeneratedStore) });
-            public Impl(IGeneratedStore store) => generated = store;
+            internal static ConstructorInfo Ctor = typeof(Impl).GetConstructor([ typeof(IGeneratedStore) ]);
 
-            private readonly AutoResetEvent resetEvent = new AutoResetEvent(false);
-            public WaitHandle SyncObject => resetEvent;
-            public static WaitHandle ImplGetSyncObject(IGeneratedStore s) => FindImpl(s).SyncObject;
+            public WaitHandle? SyncObject => null;
+            public static WaitHandle? ImplGetSyncObject(IGeneratedStore s) => FindImpl(s)?.SyncObject;
             internal static MethodInfo ImplGetSyncObjectMethod = typeof(Impl).GetMethod(nameof(ImplGetSyncObject));
 
-            public ReaderWriterLockSlim WriteSyncObject { get; } = new ReaderWriterLockSlim();
-            public static ReaderWriterLockSlim ImplGetWriteSyncObject(IGeneratedStore s) => FindImpl(s)?.WriteSyncObject;
+            public ReaderWriterLockSlim WriteSyncObject { get; } = new();
+            public static ReaderWriterLockSlim? ImplGetWriteSyncObject(IGeneratedStore s) => FindImpl(s)?.WriteSyncObject;
             internal static MethodInfo ImplGetWriteSyncObjectMethod = typeof(Impl).GetMethod(nameof(ImplGetWriteSyncObject));
 
             internal static MethodInfo ImplSignalChangedMethod = typeof(Impl).GetMethod(nameof(ImplSignalChanged));
-            public static void ImplSignalChanged(IGeneratedStore s) => FindImpl(s).SignalChanged();
+            public static void ImplSignalChanged(IGeneratedStore s) => FindImpl(s)?.SignalChanged();
             public void SignalChanged()
             {
-                try
-                {
-                    resetEvent.Set();
-                }
-                catch (ObjectDisposedException e)
-                {
-                    Logger.config.Error($"ObjectDisposedException while signalling a change for generated store {generated?.GetType()}");
-                    Logger.config.Error(e);
-                }
+                ConfigRuntime.AddRequiresSave(this);
             }
 
             internal static MethodInfo ImplInvokeChangedMethod = typeof(Impl).GetMethod(nameof(ImplInvokeChanged));
-            public static void ImplInvokeChanged(IGeneratedStore s) => FindImpl(s).InvokeChanged();
+            public static void ImplInvokeChanged(IGeneratedStore s) => FindImpl(s)?.InvokeChanged();
             public void InvokeChanged() => generated.Changed();
 
             internal static MethodInfo ImplTakeReadMethod = typeof(Impl).GetMethod(nameof(ImplTakeRead));
-            public static void ImplTakeRead(IGeneratedStore s) => FindImpl(s).TakeRead();
+            public static void ImplTakeRead(IGeneratedStore s) => FindImpl(s)?.TakeRead();
             public void TakeRead()
             {
                 if (!WriteSyncObject.IsWriteLockHeld)
@@ -85,7 +71,7 @@ namespace IPA.Config.Stores
             }
 
             internal static MethodInfo ImplReleaseReadMethod = typeof(Impl).GetMethod(nameof(ImplReleaseRead));
-            public static void ImplReleaseRead(IGeneratedStore s) => FindImpl(s).ReleaseRead();
+            public static void ImplReleaseRead(IGeneratedStore s) => FindImpl(s)?.ReleaseRead();
             public void ReleaseRead()
             {
                 if (!WriteSyncObject.IsWriteLockHeld)
@@ -93,47 +79,41 @@ namespace IPA.Config.Stores
             }
 
             internal static MethodInfo ImplTakeWriteMethod = typeof(Impl).GetMethod(nameof(ImplTakeWrite));
-            public static void ImplTakeWrite(IGeneratedStore s) => FindImpl(s).TakeWrite();
+            public static void ImplTakeWrite(IGeneratedStore s) => FindImpl(s)?.TakeWrite();
             public void TakeWrite() => WriteSyncObject.EnterWriteLock();
 
             internal static MethodInfo ImplReleaseWriteMethod = typeof(Impl).GetMethod(nameof(ImplReleaseWrite));
-            public static void ImplReleaseWrite(IGeneratedStore s) => FindImpl(s).ReleaseWrite();
+            public static void ImplReleaseWrite(IGeneratedStore s) => FindImpl(s)?.ReleaseWrite();
             public void ReleaseWrite() => WriteSyncObject.ExitWriteLock();
 
             internal static MethodInfo ImplChangeTransactionMethod = typeof(Impl).GetMethod(nameof(ImplChangeTransaction));
-            public static IDisposable ImplChangeTransaction(IGeneratedStore s, IDisposable nest) => FindImpl(s).ChangeTransaction(nest);
+            public static IDisposable? ImplChangeTransaction(IGeneratedStore s, IDisposable nest) => FindImpl(s)?.ChangeTransaction(nest);
             // TODO: improve trasactionals so they don't always save in every case
             public IDisposable ChangeTransaction(IDisposable nest, bool takeWrite = true)
-                => GetFreeTransaction().InitWith(this, !inChangeTransaction, nest, takeWrite && !WriteSyncObject.IsWriteLockHeld);
+                => GetFreeTransaction().InitWith(this, nest, takeWrite && !WriteSyncObject.IsWriteLockHeld);
 
-            private ChangeTransactionObj GetFreeTransaction()
+            private static ChangeTransactionObj GetFreeTransaction()
                 => freeTransactionObjs.Count > 0 ? freeTransactionObjs.Pop()
                                                  : new ChangeTransactionObj();
             // TODO: maybe sometimes clean this?
-            private static readonly Stack<ChangeTransactionObj> freeTransactionObjs = new Stack<ChangeTransactionObj>();
+            private static readonly Stack<ChangeTransactionObj> freeTransactionObjs = new();
 
             private sealed class ChangeTransactionObj : IDisposable
             {
-                private struct Data
+                private readonly struct Data(Impl impl, bool takeWrite, IDisposable nest)
                 {
-                    public readonly Impl impl;
-                    public readonly bool owns;
-                    public readonly bool ownsWrite;
-                    public readonly IDisposable nested;
-
-                    public Data(Impl impl, bool owning, bool takeWrite, IDisposable nest)
-                    {
-                        this.impl = impl; owns = owning; ownsWrite = takeWrite; nested = nest;
-                    }
+                    public readonly Impl impl = impl;
+                    public readonly bool ownsWrite = takeWrite;
+                    public readonly IDisposable nested = nest;
                 }
+
                 private Data data;
 
-                public ChangeTransactionObj InitWith(Impl impl, bool owning, IDisposable nest, bool takeWrite)
+                public ChangeTransactionObj InitWith(Impl impl, IDisposable nest, bool takeWrite)
                 {
-                    data = new Data(impl, owning, takeWrite, nest);
+                    data = new Data(impl, takeWrite, nest);
 
-                    if (data.owns)
-                        impl.inChangeTransaction = true;
+                    _ = Interlocked.Increment(ref impl.enteredTransactions);
                     if (data.ownsWrite)
                         impl.TakeWrite();
 
@@ -143,20 +123,22 @@ namespace IPA.Config.Stores
                 public void Dispose() => Dispose(true);
                 private void Dispose(bool addToStore)
                 {
-                    if (data.owns)
+                    if (data.impl != null && Interlocked.Decrement(ref data.impl.enteredTransactions) == 0)
                     {
-                        data.impl.inChangeTransaction = false;
                         data.impl.InvokeChanged();
                     }
                     data.nested?.Dispose();
                     try
                     {
                         if (data.ownsWrite)
-                            data.impl.ReleaseWrite();
+                            data.impl?.ReleaseWrite();
                     }
                     catch
                     {
                     }
+
+                    data = default;
+
                     if (addToStore)
                         freeTransactionObjs.Push(this);
                 }
@@ -164,18 +146,17 @@ namespace IPA.Config.Stores
                 ~ChangeTransactionObj() => Dispose(false);
             }
 
-            public static Impl FindImpl(IGeneratedStore store)
+            public static Impl? FindImpl(IGeneratedStore store)
             {
                 while (store?.Parent != null) store = store.Parent; // walk to the top of the tree
                 return store?.Impl;
             }
 
-
             internal static MethodInfo ImplReadFromMethod = typeof(Impl).GetMethod(nameof(ImplReadFrom));
-            public static void ImplReadFrom(IGeneratedStore s, ConfigProvider provider) => FindImpl(s).ReadFrom(provider);
+            public static void ImplReadFrom(IGeneratedStore s, ConfigProvider provider) => FindImpl(s)?.ReadFrom(provider);
             public void ReadFrom(ConfigProvider provider)
             {
-                Logger.config.Debug($"Generated impl ReadFrom {generated.GetType()}");
+                //Logger.Config.Debug($"Generated impl ReadFrom {generated.GetType()}");
                 var values = provider.Load();
                 //Logger.config.Debug($"Read {values}");
                 generated.Deserialize(values);
@@ -185,10 +166,10 @@ namespace IPA.Config.Stores
             }
 
             internal static MethodInfo ImplWriteToMethod = typeof(Impl).GetMethod(nameof(ImplWriteTo));
-            public static void ImplWriteTo(IGeneratedStore s, ConfigProvider provider) => FindImpl(s).WriteTo(provider);
+            public static void ImplWriteTo(IGeneratedStore s, ConfigProvider provider) => FindImpl(s)?.WriteTo(provider);
             public void WriteTo(ConfigProvider provider)
             {
-                Logger.config.Debug($"Generated impl WriteTo {generated.GetType()}");
+                //Logger.Config.Debug($"Generated impl WriteTo {generated.GetType()}");
                 var values = generated.Serialize();
                 //Logger.config.Debug($"Serialized {values}");
                 provider.Store(values);

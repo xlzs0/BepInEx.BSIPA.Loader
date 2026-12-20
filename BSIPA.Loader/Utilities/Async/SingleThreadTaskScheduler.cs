@@ -13,9 +13,9 @@ namespace IPA.Utilities.Async
     /// </summary>
     public class SingleThreadTaskScheduler : TaskScheduler, IDisposable
     {
-        private readonly Thread runThread = new Thread(ExecuteTasksS);
-        private readonly BlockingCollection<Task> tasks = new BlockingCollection<Task>();
-        private readonly CancellationTokenSource exitTokenSource = new CancellationTokenSource();
+        private readonly Thread runThread = new(ExecuteTasksS);
+        private readonly BlockingCollection<Task> tasks = [];
+        private readonly CancellationTokenSource exitTokenSource = new();
 
         /// <summary>
         /// Gets whether or not the underlying thread has been started.

@@ -1,21 +1,19 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
+using System.Threading;
+using System.Threading.Tasks;
 using UnityEngine.SceneManagement;
 using Logger = IPA.Logging.Logger;
 
 namespace IPA.Loader.Composite
 {
-    internal class CompositeBSPlugin
+    internal class CompositeBSPlugin(IEnumerable<PluginExecutor> plugins)
     {
-        private readonly IEnumerable<PluginExecutor> plugins;
+        private readonly IEnumerable<PluginExecutor> plugins = plugins;
 
-        private delegate void CompositeCall(PluginExecutor plugin);
-        
-        public CompositeBSPlugin(IEnumerable<PluginExecutor> plugins) 
-        {
-            this.plugins = plugins;
-        }
+        private delegate Task CompositeCall(PluginExecutor plugin);
+
         private void Invoke(CompositeCall callback, [CallerMemberName] string method = "")
         {
             foreach (var plugin in plugins)
@@ -23,11 +21,27 @@ namespace IPA.Loader.Composite
                 try
                 {
                     if (plugin != null)
-                        callback(plugin);
+                    {
+                        var timer = method == nameof(OnEnable) ? System.Diagnostics.Stopwatch.StartNew() : null;
+                        Task task;
+                        try
+                        {
+                            task = callback(plugin);
+                        }
+                        finally
+                        {
+                            if (timer != null && timer.ElapsedMilliseconds >= 50)
+                                Logger.Loader.Info($"[Timing] OnEnable {plugin.Metadata.Name}: {timer.Elapsed.TotalMilliseconds:F1} ms");
+                        }
+                        task.ContinueWith(t =>
+                        {
+                            Logger.Default.Error($"{plugin.Metadata.Name} {method}: {t.Exception!.InnerException}");
+                        }, CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
+                    }
                 }
                 catch (Exception ex)
                 {
-                    Logger.log.Error($"{plugin.Metadata.Name} {method}: {ex}");
+                    Logger.Default.Error($"{plugin.Metadata.Name} {method}: {ex}");
                 }
             }
         }
@@ -37,33 +51,5 @@ namespace IPA.Loader.Composite
 
         public void OnApplicationQuit() // do something useful with the Task that Disable gives us
              => Invoke(plugin => plugin.Disable());
-
-        public void OnSceneLoaded(Scene scene, LoadSceneMode sceneMode)
-        { }//=> Invoke(plugin => plugin.Plugin.OnSceneLoaded(scene, sceneMode));
-
-        public void OnSceneUnloaded(Scene scene)
-        { }//=> Invoke(plugin => plugin.Plugin.OnSceneUnloaded(scene));
-
-        public void OnActiveSceneChanged(Scene prevScene, Scene nextScene)
-        { }//=> Invoke(plugin => plugin.Plugin.OnActiveSceneChanged(prevScene, nextScene));
-
-        public void OnUpdate()
-        { }/*=> Invoke(plugin =>
-            {
-                if (plugin.Plugin is IEnhancedPlugin saberPlugin)
-                    saberPlugin.OnUpdate();
-            });*/
-
-        public void OnFixedUpdate()
-        { }/*=> Invoke(plugin => {
-                if (plugin.Plugin is IEnhancedPlugin saberPlugin)
-                    saberPlugin.OnFixedUpdate();
-            });*/
-
-        public void OnLateUpdate()
-        { }/*=> Invoke(plugin => {
-                if (plugin.Plugin is IEnhancedPlugin saberPlugin)
-                    saberPlugin.OnLateUpdate();
-            });*/
     }
 }

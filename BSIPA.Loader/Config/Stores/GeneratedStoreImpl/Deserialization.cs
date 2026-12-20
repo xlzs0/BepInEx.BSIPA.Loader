@@ -1,4 +1,5 @@
-﻿using IPA.Config.Data;
+﻿#nullable enable
+using IPA.Config.Data;
 using IPA.Logging;
 using System;
 using System.Collections;
@@ -9,10 +10,6 @@ using System.Reflection.Emit;
 using System.Text;
 using System.Threading.Tasks;
 using Boolean = IPA.Config.Data.Boolean;
-#if NET3
-using Net3_Proxy;
-using Array = Net3_Proxy.Array;
-#endif
 
 namespace IPA.Config.Stores
 {
@@ -40,9 +37,10 @@ namespace IPA.Config.Stores
             il.Emit(OpCodes.Callvirt, IGeneratedStore_Deserialize);
         }
 
-        private static void EmitDeserializeNullable(ILGenerator il, SerializedMemberInfo member, Type expected, LocalAllocator GetLocal, 
+        private static void EmitDeserializeNullable(ILGenerator il, SerializedMemberInfo member, Type expected, LocalAllocator GetLocal,
             Action<ILGenerator> thisarg, Action<ILGenerator> parentobj)
         {
+            if (!member.IsNullable) throw new InvalidOperationException("EmitDeserializeNullable called for non-nullable!");
             thisarg ??= il => il.Emit(OpCodes.Ldarg_0);
             parentobj ??= thisarg;
             EmitDeserializeValue(il, member, member.NullableWrappedType, expected, GetLocal, thisarg, parentobj);
@@ -51,7 +49,7 @@ namespace IPA.Config.Stores
 
         // top of stack is the Value to deserialize; the type will be as returned from GetExpectedValueTypeForType
         // after, top of stack will be thing to write to field
-        private static void EmitDeserializeValue(ILGenerator il, SerializedMemberInfo member, Type targetType, Type expected, LocalAllocator GetLocal, 
+        private static void EmitDeserializeValue(ILGenerator il, SerializedMemberInfo member, Type targetType, Type expected, LocalAllocator GetLocal,
             Action<ILGenerator> thisarg, Action<ILGenerator> parentobj)
         {
             if (typeof(Value).IsAssignableFrom(targetType)) return; // do nothing
@@ -94,14 +92,14 @@ namespace IPA.Config.Stores
                 {
 
                     using var mapLocal = GetLocal.Allocate(typeof(Map));
-                    using var resultLocal = GetLocal.Allocate(targetType);
+                    using var resultLocal = GetLocal.Allocate(member.IsNullable ? member.Type : targetType);
                     using var valueLocal = GetLocal.Allocate(typeof(Value));
 
                     var structure = ReadObjectMembers(targetType);
                     if (!structure.Any())
                     {
-                        Logger.config.Warn($"Custom value type {targetType.FullName} (when compiling serialization of" +
-                            $" {member.Name} on {member.Member.DeclaringType.FullName}) has no accessible members");
+                        Logger.Config.Warn($"Custom value type {targetType.FullName} (when compiling deserialization of" +
+                            $" {member.Name} on {member.Member.DeclaringType.FullName}) has no accessible members, might need a converter");
                         il.Emit(OpCodes.Pop);
                         il.Emit(OpCodes.Ldloca, resultLocal);
                         il.Emit(OpCodes.Initobj, targetType);
@@ -121,13 +119,13 @@ namespace IPA.Config.Stores
             }
             else
             {
-                Logger.config.Warn($"Implicit conversions to {expected} are not currently implemented");
+                Logger.Config.Warn($"Implicit conversions to {expected} are not currently implemented");
                 il.Emit(OpCodes.Pop);
                 il.Emit(OpCodes.Ldnull);
             }
         }
 
-        private static void EmitDeserializeStructure(ILGenerator il, IEnumerable<SerializedMemberInfo> structure, 
+        private static void EmitDeserializeStructure(ILGenerator il, IEnumerable<SerializedMemberInfo> structure,
             LocalBuilder mapLocal, LocalBuilder valueLocal,
             LocalAllocator GetLocal, Action<ILGenerator> thisobj, Action<ILGenerator> parentobj)
         {
@@ -161,6 +159,9 @@ namespace IPA.Config.Stores
         private static void EmitDeserializeConverter(ILGenerator il, SerializedMemberInfo member, Label nextLabel, LocalAllocator GetLocal,
             Action<ILGenerator> thisobj, Action<ILGenerator> parentobj)
         {
+            if (!member.HasConverter)
+                throw new InvalidOperationException("EmitDeserializeConverter called for member without converter");
+
             using var stlocal = GetLocal.Allocate(typeof(Value));
             using var valLocal = GetLocal.Allocate(member.Type);
 
@@ -172,17 +173,17 @@ namespace IPA.Config.Stores
 
             if (member.IsGenericConverter)
             {
-                var fromValueBase = member.ConverterBase.GetMethod(nameof(ValueConverter<int>.FromValue),
-                    new[] { typeof(Value), typeof(object) });
-                var fromValue = member.Converter.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
+                var fromValueBase = member.ConverterBase?.GetMethod(nameof(ValueConverter<int>.FromValue),
+                    [ typeof(Value), typeof(object) ]);
+                var fromValue = member.Converter?.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
                     .FirstOrDefault(m => m.GetBaseDefinition() == fromValueBase) ?? fromValueBase;
                 il.Emit(OpCodes.Call, fromValue);
             }
             else
             {
                 var fromValueBase = typeof(IValueConverter).GetMethod(nameof(IValueConverter.FromValue),
-                    new[] { typeof(Value), typeof(object) });
-                var fromValue = member.Converter.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
+                    [ typeof(Value), typeof(object) ]);
+                var fromValue = member.Converter?.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
                     .FirstOrDefault(m => m.GetBaseDefinition() == fromValueBase) ?? fromValueBase;
                 il.Emit(OpCodes.Call, fromValue);
                 if (member.Type.IsValueType)
@@ -198,7 +199,7 @@ namespace IPA.Config.Stores
         }
 
         // emit takes the value being deserialized, logs on error, leaves nothing on stack
-        private static void EmitDeserializeMember(ILGenerator il, SerializedMemberInfo member, Label nextLabel, Action<ILGenerator> getValue, LocalAllocator GetLocal, 
+        private static void EmitDeserializeMember(ILGenerator il, SerializedMemberInfo member, Label nextLabel, Action<ILGenerator> getValue, LocalAllocator GetLocal,
             Action<ILGenerator> thisobj, Action<ILGenerator> parentobj)
         {
             var Object_GetType = typeof(object).GetMethod(nameof(Object.GetType));

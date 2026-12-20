@@ -1,15 +1,8 @@
 ﻿using IPA.Utilities.Async;
 using System;
-using System.Collections.Concurrent;
-using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using System.Reflection.Emit;
-using System.Threading;
-#if NET3
-using Net3_Proxy;
-using Array = Net3_Proxy.Array;
-#endif
 
 namespace IPA.Utilities
 {
@@ -30,15 +23,13 @@ namespace IPA.Utilities
 
         private static Accessor MakeAccessor(string fieldName)
         {
-            var field = typeof(T).GetField(fieldName, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.DeclaredOnly);
-            if (field == null)
-                throw new MissingFieldException(typeof(T).Name, fieldName);
+            var field = typeof(T).GetField(fieldName, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.DeclaredOnly) ?? throw new MissingFieldException(typeof(T).Name, fieldName);
             if (field.FieldType != typeof(U))
                 throw new ArgumentException($"Field '{fieldName}' not of type {typeof(U)}");
 
             var dynMethodName = $"<>_accessor__{fieldName}";
             // unfortunately DynamicMethod doesn't like having a ByRef return type, so reflection it
-            var dyn = new DynamicMethod(dynMethodName, typeof(U), new[] { typeof(T).MakeByRefType() }, typeof(FieldAccessor<T, U>), true);
+            var dyn = new DynamicMethod(dynMethodName, typeof(U), [ typeof(T).MakeByRefType() ], typeof(FieldAccessor<T, U>), true);
             ReflectionUtil.DynamicMethodReturnType.SetValue(dyn, typeof(U).MakeByRefType());
 
             var il = dyn.GetILGenerator();
@@ -52,7 +43,7 @@ namespace IPA.Utilities
         }
 
         // field name -> accessor
-        private static readonly SingleCreationValueCache<string, Accessor> accessors = new SingleCreationValueCache<string, Accessor>();
+        private static readonly SingleCreationValueCache<string, Accessor> accessors = new();
 
         /// <summary>
         /// Gets an <see cref="Accessor"/> for the field named <paramref name="name"/> on <typeparamref name="T"/>.
@@ -150,9 +141,7 @@ namespace IPA.Utilities
 
         private static (Getter, Setter) MakeAccessors(string propName)
         {
-            var prop = typeof(T).GetProperty(propName, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.DeclaredOnly);
-            if (prop == null)
-                throw new MissingMemberException(typeof(T).Name, propName);
+            var prop = typeof(T).GetProperty(propName, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.DeclaredOnly) ?? throw new MissingMemberException(typeof(T).Name, propName);
             if (prop.PropertyType != typeof(U))
                 throw new ArgumentException($"Property '{propName}' on {typeof(T)} is not of type {typeof(U)}");
 
@@ -172,7 +161,7 @@ namespace IPA.Utilities
             {
                 if (getM != null)
                 {
-                    var dyn = new DynamicMethod($"<>_get__{propName}", typeof(U), new[] { typeof(T).MakeByRefType() }, typeof(PropertyAccessor<T, U>), true);
+                    var dyn = new DynamicMethod($"<>_get__{propName}", typeof(U), [ typeof(T).MakeByRefType() ], typeof(PropertyAccessor<T, U>), true);
                     var il = dyn.GetILGenerator();
                     il.Emit(OpCodes.Ldarg_0);
                     il.Emit(OpCodes.Ldind_Ref);
@@ -183,7 +172,7 @@ namespace IPA.Utilities
                 }
                 if (setM != null)
                 {
-                    var dyn = new DynamicMethod($"<>_set__{propName}", typeof(void), new[] { typeof(T).MakeByRefType(), typeof(U) }, typeof(PropertyAccessor<T, U>), true);
+                    var dyn = new DynamicMethod($"<>_set__{propName}", typeof(void), [ typeof(T).MakeByRefType(), typeof(U) ], typeof(PropertyAccessor<T, U>), true);
                     var il = dyn.GetILGenerator();
                     il.Emit(OpCodes.Ldarg_0);
                     il.Emit(OpCodes.Ldind_Ref);
@@ -198,8 +187,7 @@ namespace IPA.Utilities
             return (getter, setter);
         }
 
-        private static readonly SingleCreationValueCache<string, (Getter get, Setter set)> props 
-            = new SingleCreationValueCache<string, (Getter get, Setter set)>();
+        private static readonly SingleCreationValueCache<string, (Getter get, Setter set)> props = new();
 
         private static (Getter get, Setter set) GetAccessors(string propName)
             => props.GetOrAdd(propName, MakeAccessors);
@@ -307,10 +295,7 @@ namespace IPA.Utilities
         {
             var delParams = AccessorDelegateInfo<TDelegate>.Parameters;
             var method = typeof(T).GetMethod(name, BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly,
-                null, delParams.Skip(1).Select(p => p.ParameterType).ToArray(), Array.Empty<ParameterModifier>());
-
-            if (method == null)
-                throw new MissingMethodException(typeof(T).FullName, name);
+                null, delParams.Skip(1).Select(p => p.ParameterType).ToArray(), []) ?? throw new MissingMethodException(typeof(T).FullName, name);
 
             var retType = AccessorDelegateInfo<TDelegate>.Invoke.ReturnType;
             if (!retType.IsAssignableFrom(method.ReturnType))
@@ -319,7 +304,7 @@ namespace IPA.Utilities
             return (TDelegate)Delegate.CreateDelegate(AccessorDelegateInfo<TDelegate>.Type, method, true);
         }
 
-        private static readonly SingleCreationValueCache<string, TDelegate> methods = new SingleCreationValueCache<string, TDelegate>();
+        private static readonly SingleCreationValueCache<string, TDelegate> methods = new();
 
         /// <summary>
         /// Gets a delegate to the named method with the signature specified by <typeparamref name="TDelegate"/>.

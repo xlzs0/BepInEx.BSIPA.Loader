@@ -1,6 +1,4 @@
-﻿using BepInEx;
-using BepInEx.Logging;
-using IPA.Config;
+﻿using BepInEx.Logging;
 using IPA.Utilities;
 using System;
 using System.Collections.Generic;
@@ -24,7 +22,7 @@ namespace IPA.Logging
         /// The <see cref="TextWriter"/> for writing directly to the console window, or stdout if no window open.
         /// </summary>
         /// <value>a <see cref="TextWriter"/> for the current primary text output</value>
-        public static TextWriter ConsoleWriter { get; internal set; } = ConsoleManager.ConsoleStream ?? ConsoleManager.StandardOutStream;
+        //public static TextWriter ConsoleWriter { get; set; } = ConsoleManager.ConsoleStream ?? ConsoleManager.StandardOutStream;
 
         private readonly string logName;
 
@@ -36,24 +34,14 @@ namespace IPA.Logging
         /// <value>the global filter level</value>
         public static LogLevel PrintFilter { get; internal set; } = LogLevel.All;
 
-        private readonly List<LogPrinter> printers = new List<LogPrinter>();
-        private readonly StandardLogger parent;
+        private readonly List<LogPrinter> printers = [];
 
-        private readonly Dictionary<string, StandardLogger> children = new Dictionary<string, StandardLogger>();
-
-        /// <summary>
-        /// Configures internal debug settings based on the config passed in.
-        /// </summary>
-        internal static void Configure()
-        {
-            PrintFilter = SelfConfig.Debug_.ShowDebug_ ? LogLevel.All : LogLevel.InfoUp;
-        }
+        private readonly Dictionary<string, StandardLogger> children = [];
 
         private StandardLogger(StandardLogger parent, string subName)
         {
             logName = $"{parent.logName}/{subName}";
             BepInExLogger = BepInEx.Logging.Logger.CreateLogSource(logName);
-            this.parent = parent;
         }
 
         internal StandardLogger(string name)
@@ -119,35 +107,26 @@ namespace IPA.Logging
         }
 
         internal static BepInEx.Logging.LogLevel ConvertToBepInExLogLevel(Level ipaLogLevel)
-		{
-			switch (ipaLogLevel)
-			{
-                default:
-				case Level.None:
-                    return BepInEx.Logging.LogLevel.None;
-				case Level.Trace:
-                    return BepInEx.Logging.LogLevel.Debug;
-				case Level.Debug:
-                    return BepInEx.Logging.LogLevel.Debug;
-				case Level.Info:
-                    return BepInEx.Logging.LogLevel.Info;
-				case Level.Notice:
-                    return BepInEx.Logging.LogLevel.Message;
-				case Level.Warning:
-                    return BepInEx.Logging.LogLevel.Warning;
-				case Level.Error:
-                    return BepInEx.Logging.LogLevel.Error;
-                case Level.Critical:
-                    return BepInEx.Logging.LogLevel.Fatal;
-            }
+        {
+            return ipaLogLevel switch
+            {
+                Level.None => BepInEx.Logging.LogLevel.None,
+                Level.Trace => BepInEx.Logging.LogLevel.None,
+                Level.Debug => BepInEx.Logging.LogLevel.Debug,
+                Level.Info => BepInEx.Logging.LogLevel.Info,
+                Level.Notice => BepInEx.Logging.LogLevel.Message,
+                Level.Warning => BepInEx.Logging.LogLevel.Warning,
+                Level.Error => BepInEx.Logging.LogLevel.Error,
+                Level.Critical => BepInEx.Logging.LogLevel.Fatal,
+                _ => BepInEx.Logging.LogLevel.None
+            };
+        }
+    }
 
-		}
-	}
-
-	/// <summary>
-	/// A class providing extensions for various loggers.
-	/// </summary>
-	public static class LoggerExtensions
+    /// <summary>
+    /// A class providing extensions for various loggers.
+    /// </summary>
+    public static class LoggerExtensions
     {
         /// <summary>
         /// Gets a child logger, if supported. Currently the only defined and supported logger is <see cref="StandardLogger"/>, and most plugins will only ever receive this anyway.

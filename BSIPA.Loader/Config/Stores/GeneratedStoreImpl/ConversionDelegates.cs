@@ -1,4 +1,5 @@
-﻿using IPA.Config.Data;
+﻿#nullable enable
+using IPA.Config.Data;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -13,12 +14,12 @@ namespace IPA.Config.Stores
     {
 
         internal delegate Value SerializeObject<T>(T obj);
-        internal delegate T DeserializeObject<T>(Value val, object parent);
+        internal delegate T DeserializeObject<T>(Value? val, object parent);
 
         private static class DelegateStore<T> 
         {
-            public static SerializeObject<T> Serialize;
-            public static DeserializeObject<T> Deserialize;
+            public static SerializeObject<T>? Serialize;
+            public static DeserializeObject<T>? Deserialize;
         }
 
         internal static SerializeObject<T> GetSerializerDelegate<T>()
@@ -29,9 +30,9 @@ namespace IPA.Config.Stores
             var type = typeof(T);
 #if DEBUG
             var defType = Module.DefineType($"{type.FullName}<SerializeTypeContainer>", TypeAttributes.Public | TypeAttributes.Sealed | TypeAttributes.Abstract);
-            var dynMethod = defType.DefineMethod("SerializeType", MethodAttributes.Public | MethodAttributes.Static, typeof(Value), new[] { type });
+            var dynMethod = defType.DefineMethod("SerializeType", MethodAttributes.Public | MethodAttributes.Static, typeof(Value), [ type ]);
 #else
-            var dynMethod = new DynamicMethod($"SerializeType>>{type.FullName}", typeof(Value), new[] { type }, Module, true);
+            var dynMethod = new DynamicMethod($"SerializeType>>{type.FullName}", typeof(Value), [ type ], Module, true);
 #endif
 
             var structure = ReadObjectMembers(type);
@@ -86,13 +87,13 @@ namespace IPA.Config.Stores
         private static DeserializeObject<T> GetDeserializerDelegateInternal<T>()
         {
             var type = typeof(T);
-            //var dynMethod = new DynamicMethod($"DeserializeType>>{type.FullName}", type, new[] { typeof(Value), typeof(object) }, Module, true);
+            //var dynMethod = new DynamicMethod($"DeserializeType>>{type.FullName}", type, [ typeof(Value), typeof(object) ], Module, true);
 
 #if DEBUG
             var defType = Module.DefineType($"{type.FullName}<DeserializeTypeContainer>", TypeAttributes.Public | TypeAttributes.Sealed | TypeAttributes.Abstract);
-            var dynMethod = defType.DefineMethod("DeserializeType", MethodAttributes.Public | MethodAttributes.Static, type, new[] { typeof(Value), typeof(object) });
+            var dynMethod = defType.DefineMethod("DeserializeType", MethodAttributes.Public | MethodAttributes.Static, type, [ typeof(Value), typeof(object) ]);
 #else
-            var dynMethod = new DynamicMethod($"DeserializeType>>{type.FullName}", type, new[] { typeof(Value), typeof(object) }, Module, true);
+            var dynMethod = new DynamicMethod($"DeserializeType>>{type.FullName}", type, [ typeof(Value), typeof(object) ], Module, true);
 #endif
 
             var structure = ReadObjectMembers(type);

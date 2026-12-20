@@ -1,20 +1,14 @@
-﻿using IPA.Config.Data;
+﻿#nullable enable
+using IPA.Config.Data;
 using IPA.Logging;
 using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics;
-using System.Linq;
 using System.Reflection;
 using System.Reflection.Emit;
 using System.Runtime.CompilerServices;
-using System.Text;
-using System.Threading.Tasks;
 using Boolean = IPA.Config.Data.Boolean;
-#if NET3
-using Net3_Proxy;
-using Array = Net3_Proxy.Array;
-#endif
 
 namespace IPA.Config.Stores
 {
@@ -22,53 +16,43 @@ namespace IPA.Config.Stores
     {
         #region Logs
         private static readonly MethodInfo LogErrorMethod = typeof(GeneratedStoreImpl).GetMethod(nameof(LogError), BindingFlags.NonPublic | BindingFlags.Static);
-        internal static void LogError(Type expected, Type found, string message)
+        internal static void LogError(Type? expected, Type? found, string message)
         {
-            Logger.config.Notice($"{message}{(expected == null ? "" : $" (expected {expected}, found {found?.ToString() ?? "null"})")}");
+            Logger.Config.Notice($"{message}{(expected == null ? "" : $" (expected {expected}, found {found?.ToString() ?? "null"})")}");
         }
         private static readonly MethodInfo LogWarningMethod = typeof(GeneratedStoreImpl).GetMethod(nameof(LogWarning), BindingFlags.NonPublic | BindingFlags.Static);
         internal static void LogWarning(string message)
         {
-            Logger.config.Warn(message);
+            Logger.Config.Warn(message);
         }
         private static readonly MethodInfo LogWarningExceptionMethod = typeof(GeneratedStoreImpl).GetMethod(nameof(LogWarningException), BindingFlags.NonPublic | BindingFlags.Static);
         internal static void LogWarningException(Exception exception)
         {
-            Logger.config.Warn(exception);
+            Logger.Config.Warn(exception);
         }
         #endregion
 
         //private delegate LocalBuilder LocalAllocator(Type type, int idx = 0);
 
         private static LocalAllocator MakeLocalAllocator(ILGenerator il)
-            => new LocalAllocator(il);
+            => new(il);
 
-        private struct AllocatedLocal : IDisposable
+        private readonly struct AllocatedLocal(LocalAllocator alloc, LocalBuilder builder) : IDisposable
         {
-            internal readonly LocalAllocator allocator;
-            public LocalBuilder Local { get; }
+            internal readonly LocalAllocator allocator = alloc;
+            public LocalBuilder Local { get; } = builder;
 
-            public AllocatedLocal(LocalAllocator alloc, LocalBuilder builder)
-            {
-                allocator = alloc;
-                Local = builder;
-            }
-
-#if NET4
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-#endif
             public static implicit operator LocalBuilder(AllocatedLocal loc) => loc.Local;
 
-            public void Dealloc() => allocator.Deallocate(this);
-            public void Dispose() => Dealloc();
+            public readonly void Dealloc() => allocator?.Deallocate(this);
+            public readonly void Dispose() => Dealloc();
         }
 
-        private sealed class LocalAllocator
+        private sealed class LocalAllocator(ILGenerator il)
         {
-            private readonly ILGenerator ilSource;
-            private readonly Dictionary<Type, Stack<LocalBuilder>> unallocatedLocals = new Dictionary<Type, Stack<LocalBuilder>>();
-            public LocalAllocator(ILGenerator il)
-                => ilSource = il;
+            private readonly ILGenerator ilSource = il;
+            private readonly Dictionary<Type, Stack<LocalBuilder>> unallocatedLocals = [];
 
             private Stack<LocalBuilder> GetLocalListForType(Type type)
             {
@@ -81,7 +65,7 @@ namespace IPA.Config.Stores
             {
                 var list = GetLocalListForType(type);
                 if (list.Count < 1) list.Push(ilSource.DeclareLocal(type));
-                return new AllocatedLocal(this, list.Pop());
+                return new(this, list.Pop());
             }
 
             public void Deallocate(AllocatedLocal loc)
@@ -97,12 +81,13 @@ namespace IPA.Config.Stores
             thisarg(il); // load this
 
             if (member.IsField)
-                il.Emit(OpCodes.Ldfld, member.Member as FieldInfo);
+                il.Emit(OpCodes.Ldfld, (FieldInfo)member.Member);
             else
             { // member is a property
-                var prop = member.Member as PropertyInfo;
-                var getter = prop.GetGetMethod();
-                if (getter == null) throw new InvalidOperationException($"Property {member.Name} does not have a getter and is not ignored");
+                var prop = (PropertyInfo)member.Member;
+                var getter = prop.GetGetMethod(true);
+                if (getter is null || getter.IsPrivate)
+                    throw new InvalidOperationException($"Property {member.Name} does not have a getter and is not ignored");
 
                 il.Emit(OpCodes.Call, getter);
             }
@@ -114,12 +99,13 @@ namespace IPA.Config.Stores
             value(il);
 
             if (member.IsField)
-                il.Emit(OpCodes.Stfld, member.Member as FieldInfo);
+                il.Emit(OpCodes.Stfld, (FieldInfo)member.Member);
             else
             { // member is a property
-                var prop = member.Member as PropertyInfo;
-                var setter = prop.GetSetMethod();
-                if (setter == null) throw new InvalidOperationException($"Property {member.Name} does not have a setter and is not ignored");
+                var prop = (PropertyInfo)member.Member;
+                var setter = prop.GetSetMethod(true);
+                if (setter is null || setter.IsPrivate)
+                    throw new InvalidOperationException($"Property {member.Name} does not have a setter and is not ignored");
 
                 il.Emit(OpCodes.Call, setter);
             }
@@ -132,10 +118,10 @@ namespace IPA.Config.Stores
             il.Emit(OpCodes.Call, LogWarningExceptionMethod);
         }
 
-        private static void EmitLogError(ILGenerator il, string message, bool tailcall = false, Action<ILGenerator> expected = null, Action<ILGenerator> found = null)
+        private static void EmitLogError(ILGenerator il, string message, bool tailcall = false, Action<ILGenerator>? expected = null, Action<ILGenerator>? found = null)
         {
-            if (expected == null) expected = il => il.Emit(OpCodes.Ldnull);
-            if (found == null) found = il => il.Emit(OpCodes.Ldnull);
+            expected ??= il => il.Emit(OpCodes.Ldnull);
+            found ??= il => il.Emit(OpCodes.Ldnull);
 
             expected(il);
             found(il);
@@ -155,12 +141,12 @@ namespace IPA.Config.Stores
         private static readonly MethodInfo IDisposable_Dispose = IDisposable_t.GetMethod(nameof(IDisposable.Dispose));
 
         private static readonly Type Decimal_t = typeof(decimal);
-        private static readonly ConstructorInfo Decimal_FromFloat = Decimal_t.GetConstructor(new[] { typeof(float) });
-        private static readonly ConstructorInfo Decimal_FromDouble = Decimal_t.GetConstructor(new[] { typeof(double) });
-        private static readonly ConstructorInfo Decimal_FromInt = Decimal_t.GetConstructor(new[] { typeof(int) });
-        private static readonly ConstructorInfo Decimal_FromUInt = Decimal_t.GetConstructor(new[] { typeof(uint) });
-        private static readonly ConstructorInfo Decimal_FromLong = Decimal_t.GetConstructor(new[] { typeof(long) });
-        private static readonly ConstructorInfo Decimal_FromULong = Decimal_t.GetConstructor(new[] { typeof(ulong) });
+        private static readonly ConstructorInfo Decimal_FromFloat = Decimal_t.GetConstructor([ typeof(float) ]);
+        private static readonly ConstructorInfo Decimal_FromDouble = Decimal_t.GetConstructor([ typeof(double) ]);
+        private static readonly ConstructorInfo Decimal_FromInt = Decimal_t.GetConstructor([ typeof(int) ]);
+        private static readonly ConstructorInfo Decimal_FromUInt = Decimal_t.GetConstructor([ typeof(uint) ]);
+        private static readonly ConstructorInfo Decimal_FromLong = Decimal_t.GetConstructor([ typeof(long) ]);
+        private static readonly ConstructorInfo Decimal_FromULong = Decimal_t.GetConstructor([ typeof(ulong) ]);
         private static void EmitNumberConvertTo(ILGenerator il, Type to, Type from)
         { // WARNING: THIS USES THE NO-OVERFLOW OPCODES
             if (to == from) return;

@@ -1,4 +1,5 @@
-﻿using IPA.Loader.Features;
+﻿#nullable enable
+using IPA.Loader.Features;
 using IPA.Utilities;
 using Mono.Cecil;
 using System;
@@ -6,11 +7,8 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
-using Version = SemVer.Version;
-#if NET3
-using Net3_Proxy;
-using Path = Net3_Proxy.Path;
-#endif
+using SVersion = SemVer.Version;
+using Version = Hive.Versioning.Version;
 
 namespace IPA.Loader
 {
@@ -23,13 +21,13 @@ namespace IPA.Loader
         /// The assembly the plugin was loaded from.
         /// </summary>
         /// <value>the loaded Assembly that contains the plugin main type</value>
-        public Assembly Assembly { get; internal set; }
+        public Assembly Assembly { get; internal set; } = null!;
 
         /// <summary>
         /// The TypeDefinition for the main type of the plugin.
         /// </summary>
         /// <value>the Cecil definition for the plugin main type</value>
-        public TypeDefinition PluginType { get; internal set; }
+        public TypeDefinition? PluginType { get; internal set; }
 
         /// <summary>
         /// The human readable name of the plugin.
@@ -38,10 +36,10 @@ namespace IPA.Loader
         public string Name => manifest.Name;
 
         /// <summary>
-        /// The BeatMods ID of the plugin, or null if it doesn't have one.
+        /// The ID of the plugin.
         /// </summary>
-        /// <value>the updater ID of the plugin</value>
-        public string Id => manifest.Id;
+        /// <value>the ID of the plugin</value>
+        public string Id => manifest.Id!; // by the time that this is publicly visible, it's always non-null
 
         /// <summary>
         /// The name of the author that wrote this plugin.
@@ -59,13 +57,20 @@ namespace IPA.Loader
         /// The version of the plugin.
         /// </summary>
         /// <value>the version of the plugin</value>
-        public Version Version => manifest.Version;
+        [Obsolete("Use HVersion instead.")]
+        public SVersion Version => new(manifest.Version.ToString());
+
+        /// <summary>
+        /// The version of the plugin.
+        /// </summary>
+        /// <value>the version of the plugin</value>
+        public Version HVersion => manifest.Version;
 
         /// <summary>
         /// The file the plugin was loaded from.
         /// </summary>
         /// <value>the file the plugin was loaded from</value>
-        public FileInfo File { get; internal set; }
+        public FileInfo File { get; internal set; } = null!;
 
         // ReSharper disable once UnusedAutoPropertyAccessor.Global
         /// <summary>
@@ -74,36 +79,40 @@ namespace IPA.Loader
         /// <value>the list of features requested by the plugin</value>
         public IReadOnlyList<Feature> Features => InternalFeatures;
 
-        internal readonly List<Feature> InternalFeatures = new List<Feature>();
+        internal readonly List<Feature> InternalFeatures = [];
+
+        internal readonly HashSet<Feature.Instance> UnloadedFeatures = [];
+
+        internal readonly List<Feature.Instance> CreateFeaturesWhenLoaded = [];
 
         /// <summary>
         /// A list of files (that aren't <see cref="File"/>) that are associated with this plugin.
         /// </summary>
         /// <value>a list of associated files</value>
-        public IReadOnlyList<FileInfo> AssociatedFiles { get; private set; } = new List<FileInfo>();
+        public IReadOnlyList<FileInfo> AssociatedFiles { get; private set; } = [];
 
         /// <summary>
         /// The name of the resource in the plugin assembly containing the plugin's icon.
         /// </summary>
         /// <value>the name of the plugin's icon</value>
-        public string IconName => manifest.IconPath;
+        public string? IconName => manifest.IconPath;
 
         /// <summary>
         /// A link to this plugin's home page, if any.
         /// </summary>
         /// <value>the <see cref="Uri"/> of the plugin's home page</value>
-        public Uri PluginHomeLink => manifest.Links?.ProjectHome;
+        public Uri? PluginHomeLink => manifest.Links?.ProjectHome;
 
         /// <summary>
         /// A link to this plugin's source code, if avaliable.
         /// </summary>
         /// <value>the <see cref="Uri"/> of the plugin's source code</value>
-        public Uri PluginSourceLink => manifest.Links?.ProjectSource;
+        public Uri? PluginSourceLink => manifest.Links?.ProjectSource;
         /// <summary>
         /// A link to a donate page for the author of this plugin, if avaliable.
         /// </summary>
         /// <value>the <see cref="Uri"/> of the author's donate page</value>
-        public Uri DonateLink => manifest.Links?.Donate;
+        public Uri? DonateLink => manifest.Links?.Donate;
 
         internal bool IsSelf;
 
@@ -113,10 +122,10 @@ namespace IPA.Loader
         /// <value><see langword="true"/> if it is bare, <see langword="false"/> otherwise</value>
         public bool IsBare { get; internal set; }
 
-        private PluginManifest manifest;
+        private PluginManifest manifest = null!;
 
-        internal HashSet<PluginMetadata> Dependencies { get; } = new HashSet<PluginMetadata>();
-        internal HashSet<PluginMetadata> LoadsAfter { get; } = new HashSet<PluginMetadata>();
+        internal HashSet<PluginMetadata> Dependencies { get; } = [];
+        internal HashSet<PluginMetadata> LoadsAfter { get; } = [];
 
         internal PluginManifest Manifest
         {
@@ -139,6 +148,6 @@ namespace IPA.Loader
         /// Gets all of the metadata as a readable string.
         /// </summary>
         /// <returns>the readable printable metadata string</returns>
-        public override string ToString() => $"{Name}({Id}@{Version})({PluginType?.FullName}) from '{Utils.GetRelativePath(File?.FullName, UnityGame.InstallPath)}'";
+        public override string ToString() => $"{Name}({Id}@{HVersion})({PluginType?.FullName}) from '{Utils.GetRelativePath(File?.FullName ?? "", UnityGame.InstallPath)}'";
     }
 }

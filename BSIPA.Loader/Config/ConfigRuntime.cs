@@ -4,7 +4,6 @@ using System.Collections.Concurrent;
 using System.Linq;
 using System.Threading.Tasks;
 using System.Threading;
-using IPA.Utilities;
 using IPA.Utilities.Async;
 using System.IO;
 using Logger = IPA.Logging.Logger;
@@ -19,37 +18,49 @@ namespace IPA.Config
                 => x?.FullName == y?.FullName;
 
             public int GetHashCode(DirectoryInfo obj)
-                => obj?.GetHashCode() ?? 0;
+                => obj?.FullName.GetHashCode() ?? 0;
         }
 
-        private static readonly ConcurrentBag<Config> configs = new ConcurrentBag<Config>();
-        private static readonly AutoResetEvent configsChangedWatcher = new AutoResetEvent(false);
-        private static readonly ConcurrentDictionary<DirectoryInfo, FileSystemWatcher> watchers 
-            = new ConcurrentDictionary<DirectoryInfo, FileSystemWatcher>(new DirInfoEqComparer());
-        private static readonly ConcurrentDictionary<FileSystemWatcher, ConcurrentBag<Config>> watcherTrackConfigs
-            = new ConcurrentDictionary<FileSystemWatcher, ConcurrentBag<Config>>();
-        private static SingleThreadTaskScheduler loadScheduler = null;
-        private static TaskFactory loadFactory = null;
-        private static Thread saveThread = null;
+        private static readonly ConcurrentBag<Config> configs = [];
+        private static readonly AutoResetEvent configsChangedWatcher = new(false);
+        private static readonly ConcurrentDictionary<DirectoryInfo, FileSystemWatcher> watchers = new(new DirInfoEqComparer());
+        private static readonly ConcurrentDictionary<FileSystemWatcher, ConcurrentBag<Config>> watcherTrackConfigs = new();
+        private static BlockingCollection<IConfigStore> requiresSave = [];
+        private static SingleThreadTaskScheduler loadScheduler;
+        private static TaskFactory loadFactory;
+        private static Thread saveThread;
+        private static Thread legacySaveThread;
 
         private static void TryStartRuntime()
         {
             if (loadScheduler == null || !loadScheduler.IsRunning)
             {
                 loadFactory = null;
-                loadScheduler = new SingleThreadTaskScheduler();
+                loadScheduler = new();
                 loadScheduler.Start();
             }
-            if (loadFactory == null)
-                loadFactory = new TaskFactory(loadScheduler);
+            
+            loadFactory ??= new TaskFactory(loadScheduler);
+            
             if (saveThread == null || !saveThread.IsAlive)
             {
-                saveThread = new Thread(SaveThread);
+                saveThread = new(SaveThread);
                 saveThread.Start();
+            }
+            
+            if (legacySaveThread == null || !legacySaveThread.IsAlive)
+            {
+                legacySaveThread = new(LegacySaveThread);
+                legacySaveThread.Start();
             }
 
             AppDomain.CurrentDomain.ProcessExit -= ShutdownRuntime;
             AppDomain.CurrentDomain.ProcessExit += ShutdownRuntime;
+        }
+
+        internal static void AddRequiresSave(IConfigStore configStore)
+        {
+            requiresSave?.Add(configStore);
         }
 
         private static void ShutdownRuntime(object sender, EventArgs e)
@@ -67,10 +78,14 @@ namespace IPA.Config
 
                 loadScheduler.Join(); // we can wait for the loads to finish
                 saveThread.Abort(); // eww, but i don't like any of the other potential solutions
+                legacySaveThread.Abort();
 
                 SaveAll();
+
+                requiresSave.Dispose();
+                requiresSave = null;
             }
-            catch 
+            catch
             {
             }
         }
@@ -121,11 +136,16 @@ namespace IPA.Config
 
             watcher.EnableRaisingEvents = false; // disable while we do shit
 
-            var bag = watcherTrackConfigs.GetOrAdd(watcher, w => new ConcurrentBag<Config>());
+            var bag = watcherTrackConfigs.GetOrAdd(watcher, w => []);
             // we don't need to check containment because this function will only be called once per config ever
             bag.Add(config);
 
             watcher.EnableRaisingEvents = true;
+        }
+
+        internal static FileSystemWatcher[] GetWatchers()
+        {
+            return [..watcherTrackConfigs.Keys];
         }
 
         private static void EnsureWritesSane(Config config)
@@ -177,8 +197,8 @@ namespace IPA.Config
             }
             catch (Exception e)
             {
-                Logger.config.Error($"{nameof(IConfigStore)} for {config.File} errored while writing to disk");
-                Logger.config.Error(e);
+                Logger.Config.Error($"{nameof(IConfigStore)} for {config.File} errored while writing to disk");
+                Logger.Config.Error(e);
             }
         }
 
@@ -201,18 +221,51 @@ namespace IPA.Config
             }
             catch (Exception e)
             {
-                Logger.config.Error($"{nameof(IConfigStore)} for {config.File} errored while reading from the {nameof(IConfigProvider)}");
-                Logger.config.Error(e);
+                Logger.Config.Error($"{nameof(IConfigStore)} for {config.File} errored while reading from the {nameof(IConfigProvider)}");
+                Logger.Config.Error(e);
             }
-        } 
+        }
 
         private static void SaveThread()
+        {
+            if (requiresSave == null)
+            {
+                return;
+            }
+
+            try
+            {
+                foreach (var item in requiresSave.GetConsumingEnumerable())
+                {
+                    try
+                    {
+                        Save(configs.First((c) => c.Store != null && ReferenceEquals(c.Store.WriteSyncObject, item.WriteSyncObject)));
+                    }
+                    catch (ThreadAbortException)
+                    {
+                        break;
+                    }
+                    catch (Exception e)
+                    {
+                        Logger.Config.Error($"Error waiting for in-memory updates");
+                        Logger.Config.Error(e);
+                        Thread.Sleep(TimeSpan.FromSeconds(1));
+                    }
+                }
+            }
+            catch (ThreadAbortException)
+            {
+                // we got aborted :(
+            }
+        }
+
+        private static void LegacySaveThread()
         {
             try
             {
                 while (true)
                 {
-                    var configArr = configs.Where(c => c.Store != null).ToArray();
+                    var configArr = configs.Where(c => c.Store?.SyncObject != null).ToArray();
                     int index = -1;
                     try
                     {
@@ -227,8 +280,8 @@ namespace IPA.Config
                     }
                     catch (Exception e)
                     {
-                        Logger.config.Error($"Error waiting for in-memory updates");
-                        Logger.config.Error(e);
+                        Logger.Config.Error($"Error waiting for in-memory updates");
+                        Logger.Config.Error(e);
                         Thread.Sleep(TimeSpan.FromSeconds(1));
                     }
 

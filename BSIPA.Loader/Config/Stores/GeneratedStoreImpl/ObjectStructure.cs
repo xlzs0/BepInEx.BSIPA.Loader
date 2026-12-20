@@ -1,18 +1,16 @@
-﻿using IPA.Config.Stores.Attributes;
+﻿#nullable enable
+using IPA.Config.Stores.Attributes;
 using IPA.Config.Stores.Converters;
 using IPA.Logging;
 using IPA.Utilities;
 using IPA.Utilities.Async;
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Reflection;
 using System.Text;
 using System.Threading.Tasks;
-#if NET3
-using Net3_Proxy;
-using Array = Net3_Proxy.Array;
-#endif
 
 namespace IPA.Config.Stores
 {
@@ -20,29 +18,31 @@ namespace IPA.Config.Stores
     {
         private class SerializedMemberInfo
         {
-            public string Name;
-            public MemberInfo Member;
-            public Type Type;
+            public string Name = null!;
+            public MemberInfo Member = null!;
+            public Type Type = null!;
             public bool AllowNull;
             public bool IsVirtual;
             public bool IsField;
-            public bool IsNullable; // signifies whether this is a Nullable<T>
+            //[MemberNotNullWhen(true, nameof(NullableWrappedType))]
+            public bool IsNullable { get; set; } // signifies whether this is a Nullable<T>
 
-            public bool HasConverter;
-            public bool IsGenericConverter; // used so we can call directly to the generic version if it is
-            public Type Converter;
-            public Type ConverterBase;
-            public Type ConverterTarget;
-            public FieldInfo ConverterField;
+            //[MemberNotNullWhen(true, nameof(Converter), nameof(ConverterBase))]
+            public bool HasConverter { get; set; }
+            public bool IsGenericConverter { get; set; } // used so we can call directly to the generic version if it is
+            public Type? Converter;
+            public Type? ConverterBase;
+            public Type? ConverterTarget;
+            public FieldInfo? ConverterField;
 
             // invalid for objects with IsNullable false
-            public Type NullableWrappedType => Nullable.GetUnderlyingType(Type);
+            public Type? NullableWrappedType => Nullable.GetUnderlyingType(Type);
             // invalid for objects with IsNullable false
             public PropertyInfo Nullable_HasValue => Type.GetProperty(nameof(Nullable<int>.HasValue));
             // invalid for objects with IsNullable false
             public PropertyInfo Nullable_Value => Type.GetProperty(nameof(Nullable<int>.Value));
             // invalid for objects with IsNullable false
-            public ConstructorInfo Nullable_Construct => Type.GetConstructor(new[] { NullableWrappedType });
+            public ConstructorInfo Nullable_Construct => Type.GetConstructor([ NullableWrappedType ]);
 
             public Type ConversionType => IsNullable ? NullableWrappedType : Type;
         }
@@ -73,25 +73,27 @@ namespace IPA.Config.Stores
             {
                 if (converterAttr.UseDefaultConverterForType)
                     converterAttr = new UseConverterAttribute(Converter.GetDefaultConverterType(member.Type));
+                if (converterAttr.UseDefaultConverterForType)
+                    throw new InvalidOperationException("How did we get here?");
 
                 member.Converter = converterAttr.ConverterType;
                 member.IsGenericConverter = converterAttr.IsGenericConverter;
 
-                if (member.Converter.GetConstructor(Type.EmptyTypes) == null)
+                if (member.Converter?.GetConstructor(Type.EmptyTypes) == null)
                 {
-                    Logger.config.Warn($"{type.FullName}'s member {member.Member.Name} requests a converter that is not default-constructible");
+                    Logger.Config.Warn($"{type.FullName}'s member {member.Member.Name} requests a converter that is not default-constructible");
                     goto endConverterAttr; // is there a better control flow structure to do this?
                 }
 
                 if (member.Converter.ContainsGenericParameters)
                 {
-                    Logger.config.Warn($"{type.FullName}'s member {member.Member.Name} requests a converter that has unfilled type parameters");
+                    Logger.Config.Warn($"{type.FullName}'s member {member.Member.Name} requests a converter that has unfilled type parameters");
                     goto endConverterAttr;
                 }
 
                 if (member.Converter.IsInterface || member.Converter.IsAbstract)
                 {
-                    Logger.config.Warn($"{type.FullName}'s member {member.Member.Name} requests a converter that is not constructible");
+                    Logger.Config.Warn($"{type.FullName}'s member {member.Member.Name} requests a converter that is not constructible");
                     goto endConverterAttr;
                 }
 
@@ -100,18 +102,18 @@ namespace IPA.Config.Stores
                 {
                     try
                     {
-                        var conv = Activator.CreateInstance(converterAttr.ConverterType) as IValueConverter;
+                        var conv = (IValueConverter)Activator.CreateInstance(converterAttr.ConverterType);
                         targetType = conv.Type;
                     }
                     catch
                     {
-                        Logger.config.Warn($"{type.FullName}'s member {member.Member.Name} requests a converter who's target type could not be determined");
+                        Logger.Config.Warn($"{type.FullName}'s member {member.Member.Name} requests a converter who's target type could not be determined");
                         goto endConverterAttr;
                     }
                 }
                 if (targetType != member.Type)
                 {
-                    Logger.config.Warn($"{type.FullName}'s member {member.Member.Name} requests a converter that is not of the member's type");
+                    Logger.Config.Warn($"{type.FullName}'s member {member.Member.Name} requests a converter that is not of the member's type");
                     goto endConverterAttr;
                 }
 
@@ -128,8 +130,7 @@ namespace IPA.Config.Stores
             return true;
         }
 
-        private static readonly SingleCreationValueCache<Type, SerializedMemberInfo[]> objectStructureCache 
-            = new SingleCreationValueCache<Type, SerializedMemberInfo[]>();
+        private static readonly SingleCreationValueCache<Type, SerializedMemberInfo[]> objectStructureCache = new();
 
         private static IEnumerable<SerializedMemberInfo> ReadObjectMembers(Type type)
             => objectStructureCache.GetOrAdd(type, t => ReadObjectMembersInternal(type).ToArray());
@@ -141,13 +142,16 @@ namespace IPA.Config.Stores
             // only looks at public/protected properties
             foreach (var prop in type.GetProperties(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
             {
+                if (prop.GetIndexParameters().Length > 0)
+                    continue; // we skip anything with index parameters
+
                 if (prop.GetSetMethod(true)?.IsPrivate ?? true)
                 { // we enter this block if the setter is inacessible or doesn't exist
                     continue; // ignore props without setter
                 }
                 if (prop.GetGetMethod(true)?.IsPrivate ?? true)
                 { // we enter this block if the getter is inacessible or doesn't exist
-                        continue; // ignore props without getter
+                    continue; // ignore props without getter
                 }
 
                 var smi = new SerializedMemberInfo
@@ -167,7 +171,7 @@ namespace IPA.Config.Stores
             // only look at public/protected fields
             foreach (var field in type.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
             {
-                if (field.IsPrivate)
+                if (field.IsPrivate || field.IsAssembly)
                     continue;
 
                 var smi = new SerializedMemberInfo

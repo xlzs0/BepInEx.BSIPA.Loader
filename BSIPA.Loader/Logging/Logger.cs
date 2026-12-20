@@ -1,6 +1,5 @@
-﻿using System;
-
-// ReSharper disable InconsistentNaming
+﻿#nullable enable
+using System;
 
 namespace IPA.Logging
 {
@@ -9,30 +8,21 @@ namespace IPA.Logging
     /// </summary>
     public abstract class Logger
     {
-        private static Logger _log;
+        private static Logger? _log;
+        private static Logger? _libLoader;
+        private static Logger? _loader;
+        private static Logger? _features;
+        private static Logger? _config;
 
-        internal static Logger log
-        {
-            get
-            {
-                if (_log == null)
-                    _log = new StandardLogger("BSIPA");
-                return _log;
-            }
-        }
+        internal static Logger Default { get => _log ??= new StandardLogger("BSIPA"); }
 
-        internal static Logger updater => log.GetChildLogger("Updater");
-        internal static Logger libLoader => log.GetChildLogger("LibraryLoader");
-        internal static Logger loader => log.GetChildLogger("Loader");
-        internal static Logger features => loader.GetChildLogger("Features");
-        internal static Logger config => log.GetChildLogger("Config");
-        internal static bool LogCreated => _log != null;
+        internal static Logger LibLoader { get => _libLoader ??= new StandardLogger("LibLoader"); }
 
-        /// <summary>
-        /// The standard format for log messages.
-        /// </summary>
-        /// <value>the format for the standard loggers to print in</value>
-        public static string LogFormat { get; protected internal set; } = "[{3} @ {2:HH:mm:ss} | {1}] {0}";
+        internal static Logger Loader { get => _loader ??= new StandardLogger("Loader"); }
+
+        internal static Logger Features { get => _features ??= new StandardLogger("Features"); }
+
+        internal static Logger Config { get => _config ??= new StandardLogger("Config"); }
 
         /// <summary>
         /// An enum specifying the level of the message. Resembles Syslog.
