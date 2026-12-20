@@ -19,20 +19,9 @@ namespace IPA.Utilities.Async
         /// <param name="task">the <see cref="Task"/> to wait for</param>
         /// <returns>a coroutine waiting for the given task</returns>
         public static IEnumerator WaitForTask(Task task)
-            => WaitForTask(task, false);
-
-        /// <summary>
-        /// Stalls the coroutine until <paramref name="task"/> completes, faults, or is canceled.
-        /// </summary>
-        /// <param name="task">the <see cref="Task"/> to wait for</param>
-        /// <param name="throwOnFault">whether or not to throw if the task faulted</param>
-        /// <returns>a coroutine waiting for the given task</returns>
-        public static IEnumerator WaitForTask(Task task, bool throwOnFault = false)
         {
-            while (!task.IsCompleted && !task.IsCanceled && !task.IsFaulted)
+            while (!task.IsCompleted)
                 yield return null;
-            if (throwOnFault && task.IsFaulted)
-                throw task.Exception;
         }
 
         /// <summary>

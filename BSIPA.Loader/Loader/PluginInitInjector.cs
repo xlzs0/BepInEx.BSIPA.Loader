@@ -4,7 +4,6 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using IPA.Logging;
-using IPA.Utilities;
 using Expression = System.Linq.Expressions.Expression;
 using ExpressionEx = System.Linq.Expressions.Expression;
 
@@ -53,41 +52,14 @@ namespace IPA.Loader
         /// <param name="type">the type of the parameter.</param>
         /// <param name="injector">the function to call for injection.</param>
         public static void AddInjector(Type type, InjectParameter injector)
-            => injectors.Add(new TypedInjector(type, injector));
+            => injectors.Add(type, injector);
 
-        private readonly struct TypedInjector(Type type, InjectParameter injector)
+        private static readonly Dictionary<Type, InjectParameter> injectors = new()
         {
-            public readonly Type Type = type;
-            public readonly InjectParameter Injector = injector;
-        }
-
-        private static readonly List<TypedInjector> injectors = [
-            new TypedInjector(typeof(Logger), (prev, param, meta) => prev ?? new StandardLogger(meta.Name)),
-            new TypedInjector(typeof(PluginMetadata), (prev, param, meta) => prev ?? meta),
-            new TypedInjector(typeof(Config.Config), (prev, param, meta) => prev ?? Config.Config.GetConfigFor(meta.Name, param)),
-        ];
-
-        private static int? MatchPriority(Type target, Type source)
-        {
-            if (target == source) return int.MaxValue;
-            if (!target.IsAssignableFrom(source)) return null;
-            if (!target.IsInterface && !source.IsSubclassOf(target)) return int.MinValue;
-
-            int value = int.MaxValue - 1;
-            while (true)
-            {
-                if (source is null) return value;
-                if (target.IsInterface && source.GetInterfaces().Contains(target))
-                    return value;
-                else if (target == source)
-                    return value;
-                else
-                {
-                    value--; // lower priority
-                    source = source.BaseType;
-                }
-            }
-        }
+            [typeof(Logger)] = (prev, param, meta) => prev ?? new StandardLogger(meta.Name),
+            [typeof(PluginMetadata)] = (prev, param, meta) => prev ?? meta,
+            [typeof(Config.Config)] = (prev, param, meta) => prev ?? Config.Config.GetConfigFor(meta.Name, param)
+        };
 
         private static readonly MethodInfo InjectMethod = typeof(PluginInitInjector).GetMethod(nameof(Inject), BindingFlags.NonPublic | BindingFlags.Static);
         internal static Expression InjectedCallExpr(ParameterInfo[] initParams, Expression meta, Expression persistVar, Func<IEnumerable<Expression>, Expression> exprGen)
@@ -101,41 +73,19 @@ namespace IPA.Loader
                                 Expression.ArrayIndex(arr, Expression.Constant(i)), t))));
         }
 
-        private static object? InjectForParameter(
-            Dictionary<TypedInjector, object?> previousValues,
-            PluginMetadata meta,
-            ParameterInfo param,
-            Type paramType)
-        {
-            var value = paramType.GetDefault();
-
-            var toUse = injectors
-                .Select(i => (inject: i, priority: MatchPriority(paramType, i.Type)))   // check match priority, combine it
-                .NonNull(t => t.priority)                             // filter null priorities
-                .Select(t => (t.inject, priority: t.priority!.Value)) // remove nullable
-                .OrderByDescending(t => t.priority)                    // sort by value
-                .Select(t => t.inject);                                // remove priority value
-
-            // this tries injectors in order of closest match by type provided 
-            foreach (var pair in toUse)
-            {
-                previousValues.TryGetValue(pair, out var prev);
-                var val = pair.Injector(prev, param, meta);
-
-                previousValues[pair] = val;
-
-                if (val == null) continue;
-                value = val;
-                break;
-            }
-
-            return value;
-        }
-
         internal static object?[] Inject(ParameterInfo[] initParams, PluginMetadata meta, ref object? persist)
         {
-            var previous = (Dictionary<TypedInjector, object?>)(persist ??= new Dictionary<TypedInjector, object?>());
-            return [.. initParams.Select(p => InjectForParameter(previous, meta, p, p.ParameterType))];
+            var previous = (Dictionary<Type, object?>)(persist ??= new Dictionary<Type, object?>());
+            var args = new object?[initParams.Length];
+            for (int i = 0; i < initParams.Length; i++)
+            {
+                var param = initParams[i];
+                var type = param.ParameterType;
+                if (!injectors.TryGetValue(type, out var injector)) continue;
+                previous.TryGetValue(type, out var prev);
+                args[i] = previous[type] = injector(prev, param, meta);
+            }
+            return args;
         }
     }
 }

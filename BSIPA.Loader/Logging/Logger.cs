@@ -71,88 +71,6 @@ namespace IPA.Logging
         }
 
         /// <summary>
-        /// An enum providing log level filters.
-        /// </summary>
-        [Flags]
-        public enum LogLevel : byte
-        {
-            /// <summary>
-            /// Allow no messages through.
-            /// </summary>
-            None = Level.None,
-
-            /// <summary>
-            /// Only shows Trace messages.
-            /// </summary>
-            TraceOnly = Level.Trace,
-
-            /// <summary>
-            /// Only shows Debug messages.
-            /// </summary>
-            DebugOnly = Level.Debug,
-
-            /// <summary>
-            /// Only shows info messages.
-            /// </summary>
-            InfoOnly = Level.Info,
-
-            /// <summary>
-            /// Only shows notice messages.
-            /// </summary>
-            NoticeOnly = Level.Notice,
-
-            /// <summary>
-            /// Only shows Warning messages.
-            /// </summary>
-            WarningOnly = Level.Warning,
-
-            /// <summary>
-            /// Only shows Error messages.
-            /// </summary>
-            ErrorOnly = Level.Error,
-
-            /// <summary>
-            /// Only shows Critical messages.
-            /// </summary>
-            CriticalOnly = Level.Critical,
-
-            /// <summary>
-            /// Shows all messages error and up.
-            /// </summary>
-            ErrorUp = ErrorOnly | CriticalOnly,
-
-            /// <summary>
-            /// Shows all messages warning and up.
-            /// </summary>
-            WarningUp = WarningOnly | ErrorUp,
-
-            /// <summary>
-            /// Shows all messages Notice and up.
-            /// </summary>
-            NoticeUp = WarningUp | NoticeOnly,
-
-            /// <summary>
-            /// Shows all messages info and up.
-            /// </summary>
-            InfoUp = InfoOnly | NoticeUp,
-
-            /// <summary>
-            /// Shows all messages debug and up.
-            /// </summary>
-            DebugUp = DebugOnly | InfoUp,
-
-            /// <summary>
-            /// Shows all messages.
-            /// </summary>
-            All = TraceOnly | DebugUp,
-
-            /// <summary>
-            /// Used for when the level is undefined.
-            /// </summary>
-            Undefined = byte.MaxValue
-        }
-
-        /// <summary>
         /// A basic log function.
         /// </summary>
         /// <param name="level">the level of the message</param>
@@ -221,14 +139,6 @@ namespace IPA.Logging
         /// <seealso cref="Log(Level, string)"/>
         /// <param name="message">the message to log</param>
         public virtual void Notice(string message) => Log(Level.Notice, message);
-
-        /// <summary>
-        /// Sends an exception as a notice message.
-        /// Equivalent to <c>Log(Level.Notice, e);</c>
-        /// </summary>
-        /// <seealso cref="Log(Level, Exception)"/>
-        /// <param name="e">the exception to log</param>
-        public virtual void Notice(Exception e) => Log(Level.Notice, e);
 
         /// <summary>
         /// Sends a warning message.

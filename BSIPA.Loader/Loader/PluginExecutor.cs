@@ -11,19 +11,12 @@ namespace IPA.Loader
 {
     internal class PluginExecutor
     {
-        public enum Special
-        {
-            None, Self, Bare
-        }
-
         public PluginMetadata Metadata { get; }
-        public Special SpecialType { get; }
 
-        public PluginExecutor(PluginMetadata meta, Special specialType = Special.None)
+        public PluginExecutor(PluginMetadata meta)
         {
             Metadata = meta;
-            SpecialType = specialType;
-            if (specialType != Special.None)
+            if (meta.IsSelf || meta.IsBare)
             {
                 CreatePlugin = m => null;
                 LifecycleEnable = o => Task.WhenAll();
@@ -34,7 +27,7 @@ namespace IPA.Loader
         }
 
 
-        public object Instance { get; private set; } = null;
+        private object Instance { get; set; } = null;
         private Func<PluginMetadata, object> CreatePlugin { get; set; }
         private Func<object, Task> LifecycleEnable { get; set; }
         private Func<object, Task> LifecycleDisable { get; set; }
@@ -53,24 +46,14 @@ namespace IPA.Loader
             PluginLoader.Load(Metadata);
             var type = Metadata.Assembly.GetType(Metadata.PluginType.FullName);
 
-            CreatePlugin = MakeCreateFunc(type, Metadata.Name);
+            CreatePlugin = MakeCreateFunc(type);
             LifecycleEnable = MakeLifecycleEnableFunc(type, Metadata.Name);
             LifecycleDisable = MakeLifecycleDisableFunc(type, Metadata.Name);
         }
 
-        private static Func<PluginMetadata, object> MakeCreateFunc(Type type, string name)
+        private static Func<PluginMetadata, object> MakeCreateFunc(Type type)
         {
-            var ctors = type.GetConstructors(BindingFlags.Public | BindingFlags.Instance)
-                .Select(c => (c, attr: c.GetCustomAttribute<InitAttribute>()))
-                .NonNull(t => t.attr)
-                .OrderByDescending(t => t.c.GetParameters().Length)
-                .Select(t => t.c)
-                .ToArray();
-
-            if (ctors.Length > 1)
-                Logger.Loader.Warn($"Plugin {name} has multiple [Init] constructors. Picking the one with the most parameters.");
-
-            var ctor = ctors.FirstOrDefault();
+            var ctor = type.GetConstructors().SingleOrDefault(c => c.IsDefined(typeof(InitAttribute), false));
             bool useDefaultCtor = ctor == null;
 
             ctor ??= type.GetConstructor(Type.EmptyTypes) ?? throw new InvalidOperationException($"{type.FullName} does not expose a public default constructor and has no constructors marked [Init]");

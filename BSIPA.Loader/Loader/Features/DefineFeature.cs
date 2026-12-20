@@ -9,8 +9,6 @@ namespace IPA.Loader.Features
 {
     internal class DefineFeature : Feature
     {
-        public static bool NewFeature = true;
-
         private class DataModel
         {
             [JsonProperty("type", Required = Required.Always)]
@@ -86,7 +84,6 @@ namespace IPA.Loader.Features
             {
                 if (RegisterFeature(meta, data.Name, type))
                 {
-                    NewFeature = true;
                     return;
                 }
 

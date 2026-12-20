@@ -22,18 +22,7 @@ namespace IPA.Loader.Composite
                 {
                     if (plugin != null)
                     {
-                        var timer = method == nameof(OnEnable) ? System.Diagnostics.Stopwatch.StartNew() : null;
-                        Task task;
-                        try
-                        {
-                            task = callback(plugin);
-                        }
-                        finally
-                        {
-                            if (timer != null && timer.ElapsedMilliseconds >= 50)
-                                Logger.Loader.Info($"[Timing] OnEnable {plugin.Metadata.Name}: {timer.Elapsed.TotalMilliseconds:F1} ms");
-                        }
-                        task.ContinueWith(t =>
+                        callback(plugin).ContinueWith(t =>
                         {
                             Logger.Default.Error($"{plugin.Metadata.Name} {method}: {t.Exception!.InnerException}");
                         }, CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);

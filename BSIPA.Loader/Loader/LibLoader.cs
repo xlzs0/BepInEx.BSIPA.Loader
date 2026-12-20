@@ -5,39 +5,11 @@ using System.IO;
 using System.Reflection;
 using System.Linq;
 using IPA.Logging;
-using Mono.Cecil;
 using IPA.Utilities;
 using IPA.Loader.Loader;
 
 namespace IPA.Loader
 {
-    internal class CecilLibLoader : BaseAssemblyResolver
-    {
-        private static readonly string CurrentAssemblyName = Assembly.GetExecutingAssembly().GetName().Name;
-        private static readonly string CurrentAssemblyPath = Assembly.GetExecutingAssembly().Location;
-
-        public override AssemblyDefinition Resolve(AssemblyNameReference name, ReaderParameters parameters)
-        {
-            LibLoader.SetupAssemblyFilenames();
-
-            if (name.Name == CurrentAssemblyName || name.Name == "IPA.Loader" || name.Name == "BSIPA")
-                return AssemblyDefinition.ReadAssembly(CurrentAssemblyPath, parameters);
-
-            if (LibLoader.FilenameLocations.TryGetValue($"{name.Name}.dll", out var assemblyInfo))
-            {
-                if (File.Exists(assemblyInfo.Path))
-                    return AssemblyDefinition.ReadAssembly(assemblyInfo.Path, parameters);
-            }
-            else if (LibLoader.FilenameLocations.TryGetValue($"{name.Name}.{name.Version}.dll", out assemblyInfo))
-            {
-                if (File.Exists(assemblyInfo.Path))
-                    return AssemblyDefinition.ReadAssembly(assemblyInfo.Path, parameters);
-            }
-
-            return base.Resolve(name, parameters);
-        }
-    }
-
     internal static class LibLoader
     {
         internal static string LibraryPath => UnityGame.LibraryPath;

@@ -33,33 +33,11 @@ namespace IPA.Loader
             => BSMetas.Select(p => p.Metadata).FirstOrDefault(p => p.Id == name);
 
         /// <summary>
-        /// Gets a disabled plugin's metadata by its name.
-        /// </summary>
-        /// <param name="name">the name of the disabled plugin to get</param>
-        /// <returns>the metadata for the corresponding plugin</returns>
-        public static PluginMetadata GetDisabledPlugin(string name) =>
-            DisabledPlugins.FirstOrDefault(p => p.Name == name);
-
-        /// <summary>
         /// Gets a disabled plugin's metadata by its ID.
         /// </summary>
         /// <param name="name">the ID of the disabled plugin to get</param>
         /// <returns>the metadata for the corresponding plugin</returns>
         public static PluginMetadata GetDisabledPluginFromId(string name) => null;
-
-        /// <summary>
-        /// Checks if a given plugin is disabled.
-        /// </summary>
-        /// <param name="meta">the plugin to check</param>
-        /// <returns><see langword="true"/> if the plugin is disabled, <see langword="false"/> otherwise.</returns>
-        public static bool IsDisabled(PluginMetadata meta) => DisabledPlugins.Contains(meta);
-
-        /// <summary>
-        /// Checks if a given plugin is enabled.
-        /// </summary>
-        /// <param name="meta">the plugin to check</param>
-        /// <returns><see langword="true"/> if the plugin is enabled, <see langword="false"/> otherwise.</returns>
-        public static bool IsEnabled(PluginMetadata meta) => BSMetas.Any(p => p.Metadata == meta);
 
         /// <summary>
         /// An invoker for the <see cref="PluginEnabled"/> event.

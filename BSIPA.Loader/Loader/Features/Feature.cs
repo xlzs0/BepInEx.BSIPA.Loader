@@ -43,20 +43,7 @@ namespace IPA.Loader.Features
         /// Called after a plugin has been fully initialized, whether or not there is an `Init` method. This should never throw an exception.
         /// </summary>
         /// <param name="plugin">the plugin that was just initialized</param>
-        /// <param name="pluginInstance">the instance of the plugin being initialized</param>
-        public virtual void AfterInit(PluginMetadata plugin, object pluginInstance) => AfterInit(plugin);
-
-        /// <summary>
-        /// Called after a plugin has been fully initialized, whether or not there is an `Init` method. This should never throw an exception.
-        /// </summary>
-        /// <param name="plugin">the plugin that was just initialized</param>
         public virtual void AfterInit(PluginMetadata plugin) { }
-
-        /// <summary>
-        /// Called after a plugin with this feature appplied is disabled.
-        /// </summary>
-        /// <param name="plugin">the plugin that was disabled</param>
-        public virtual void AfterDisable(PluginMetadata plugin) { }
 
         // TODO: rework features to take arguments as JSON objects
 
@@ -74,8 +61,6 @@ namespace IPA.Loader.Features
 
         private static Dictionary<string, Type> featureTypes = null!;
         private static Dictionary<string, PluginMetadata?> featureDelcarers = null!;
-
-        internal static bool HasFeature(string name) => featureTypes.ContainsKey(name);
 
         internal static bool PreregisterFeature(PluginMetadata defining, string name)
         {
@@ -113,8 +98,6 @@ namespace IPA.Loader.Features
             }
         }
 
-        internal string FeatureName = null!;
-
         internal class Instance(PluginMetadata appliedTo, string name, JObject data)
         {
             public readonly PluginMetadata AppliedTo = appliedTo;
@@ -135,7 +118,7 @@ namespace IPA.Loader.Features
                 {
                     if (!featureTypes.TryGetValue(Name, out type))
                     {
-                        feature = new EmptyFeature() { InvalidMessage = "No such feature type found", FeatureName = Name };
+                        feature = new EmptyFeature() { InvalidMessage = "No such feature type found" };
                         return false;
                     }
                 }
@@ -144,14 +127,13 @@ namespace IPA.Loader.Features
                 try
                 {
                     feature = (Feature)Activator.CreateInstance(type);
-                    feature.FeatureName = Name;
 
                     result = feature.Initialize(AppliedTo, Data);
                 }
                 catch (Exception e)
                 {
                     result = false;
-                    feature = new EmptyFeature() { InvalidMessage = e.ToString(), FeatureName = Name };
+                    feature = new EmptyFeature() { InvalidMessage = e.ToString() };
                 }
                 return result;
             }

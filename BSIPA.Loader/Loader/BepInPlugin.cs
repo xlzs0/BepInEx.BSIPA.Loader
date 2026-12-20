@@ -14,9 +14,7 @@ namespace IPA.Loader.Loader
             {
                 EnsureDirectories();
 
-                var timer = System.Diagnostics.Stopwatch.StartNew();
                 LibLoader.Configure();
-                Logger.LogInfo($"[Timing] Library indexing: {timer.Elapsed.TotalMilliseconds:F1} ms");
 
                 PluginLoader.Load();
 

@@ -27,14 +27,10 @@ namespace IPA.Loader
 
             UnityGame.SetMainThread();
 
-            var timer = System.Diagnostics.Stopwatch.StartNew();
             PluginManager.Load();
-            IPA.Logging.Logger.Loader.Info($"[Timing] PluginManager.Load: {timer.Elapsed.TotalMilliseconds:F1} ms");
-            timer.Restart();
 
             bsPlugins = new(PluginManager.BSMetas);
             bsPlugins.OnEnable();
-            IPA.Logging.Logger.Loader.Info($"[Timing] Plugin setup and OnEnable dispatch: {timer.Elapsed.TotalMilliseconds:F1} ms");
 
             var unitySched = UnityMainThreadTaskScheduler.Default;
             if (!unitySched.IsRunning)

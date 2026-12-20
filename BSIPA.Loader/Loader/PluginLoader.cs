@@ -79,16 +79,6 @@ namespace IPA.Loader
                 Logger.Loader.Critical(e);
             }
 
-            using var resolver = new CecilLibLoader();
-            resolver.AddSearchDirectory(UnityGame.LibraryPath);
-            resolver.AddSearchDirectory(UnityGame.PluginsPath);
-            resolver.AddSearchDirectory(
-                Path.Combine(UnityGame.InstallPath, "IPA", "Libs"));
-            resolver.AddSearchDirectory(BepInEx.Paths.BepInExAssemblyDirectory);
-            resolver.AddSearchDirectory(BepInEx.Paths.ManagedPath);
-
-            var reads = new List<(string File, double Ms)>();
-            var readTimer = new Stopwatch();
             foreach (var plugin in plugins)
             {
                 var metadata = new PluginMetadata
@@ -99,16 +89,7 @@ namespace IPA.Loader
 
                 try
                 {
-                    readTimer.Restart();
-                    var pluginModule = AssemblyDefinition.ReadAssembly(metadata.File.FullName, new ReaderParameters
-                    {
-                        ReadingMode = ReadingMode.Deferred,
-                        ReadWrite = false,
-                        AssemblyResolver = resolver
-                    }).MainModule;
-                    readTimer.Stop();
-
-                    string pluginNs = "";
+                    var pluginModule = AssemblyDefinition.ReadAssembly(metadata.File.FullName).MainModule;
 
                     PluginManifest? pluginManifest = null;
                     foreach (var resource in pluginModule.Resources)
@@ -116,8 +97,6 @@ namespace IPA.Loader
                         const string manifestSuffix = ".manifest.json";
                         if (resource is not EmbeddedResource embedded ||
                             !embedded.Name.EndsWith(manifestSuffix, StringComparison.Ordinal)) continue;
-
-                        pluginNs = embedded.Name.Substring(0, embedded.Name.Length - manifestSuffix.Length);
 
                         string manifest;
                         using (var manifestReader = new StreamReader(embedded.GetResourceStream()))
@@ -141,64 +120,15 @@ namespace IPA.Loader
 
                     metadata.Manifest = pluginManifest;
 
-                    bool TryPopulatePluginType(TypeDefinition type, PluginMetadata meta)
-                    {
-                        if (!type.HasCustomAttributes)
-                            return false;
-
-                        var attr = type.CustomAttributes.FirstOrDefault(a => a.Constructor.DeclaringType.FullName == typeof(PluginAttribute).FullName);
-                        if (attr is null)
-                            return false;
-
-                        if (!attr.HasConstructorArguments)
-                        {
-                            Logger.Loader.Warn($"Attribute plugin found in {type.FullName}, but attribute has no arguments");
-                            return false;
-                        }
-
-                        var args = attr.ConstructorArguments;
-                        if (args.Count != 1)
-                        {
-                            Logger.Loader.Warn($"Attribute plugin found in {type.FullName}, but attribute has unexpected number of arguments");
-                            return false;
-                        }
-                        var rtOptionsArg = args[0];
-                        if (rtOptionsArg.Type.FullName != typeof(RuntimeOptions).FullName)
-                        {
-                            Logger.Loader.Warn($"Attribute plugin found in {type.FullName}, but first argument is of unexpected type {rtOptionsArg.Type.FullName}");
-                            return false;
-                        }
-
-                        meta.PluginType = type;
-                        return true;
-                    }
-
-                    void TryGetNamespacedPluginType(string ns, PluginMetadata meta)
-                    {
-                        foreach (var type in pluginModule.Types)
-                        {
-                            if (type.Namespace != ns) continue;
-
-                            if (TryPopulatePluginType(type, meta))
-                                return;
-                        }
-                    }
-
-                    var hint = metadata.Manifest.Misc?.PluginMainHint;
-
-                    if (hint != null)
-                    {
-                        var type = pluginModule.GetType(hint);
-                        if (type != null)
-                            _ = TryPopulatePluginType(type, metadata);
-                    }
-
-                    if (metadata.PluginType == null)
-                        TryGetNamespacedPluginType(pluginNs, metadata);
+                    metadata.PluginType = pluginModule.Types.SingleOrDefault(type =>
+                        type.HasCustomAttributes && type.CustomAttributes.Any(attr =>
+                            attr.AttributeType.FullName == typeof(PluginAttribute).FullName &&
+                            attr.Constructor.Parameters.Count == 1 &&
+                            attr.Constructor.Parameters[0].ParameterType.FullName == typeof(RuntimeOptions).FullName));
 
                     if (metadata.PluginType == null)
                     {
-                        Logger.Loader.Error($"No plugin found in the manifest namespace ({pluginNs}) in {Path.GetFileName(plugin)}");
+                        Logger.Loader.Error($"No plugin found in {Path.GetFileName(plugin)}");
                         continue;
                     }
 
@@ -211,15 +141,7 @@ namespace IPA.Loader
                     Logger.Loader.Error(e);
                     ignoredPlugins[metadata] = $"Error loading plugin metadata: {e.Message}";
                 }
-                finally
-                {
-                    readTimer.Stop();
-                    reads.Add((Path.GetFileName(plugin), readTimer.Elapsed.TotalMilliseconds));
-                }
             }
-
-            Logger.Loader.Info($"[Timing] Cecil reads ({reads.Count} DLLs): {reads.Sum(r => r.Ms):F1} ms. Slowest: " +
-                string.Join(", ", reads.OrderByDescending(r => r.Ms).Take(5).Select(r => $"{r.File} {r.Ms:F1} ms")));
 
             IEnumerable<string> bareManifests = Directory.GetFiles(UnityGame.PluginsPath, "*.json");
             bareManifests = bareManifests.Concat(Directory.GetFiles(UnityGame.PluginsPath, "*.manifest"));
@@ -571,7 +493,7 @@ namespace IPA.Loader
                 Logger.Loader.Warn($"Mod {meta.Name} developed for game version {gv}, so it may not work properly.");
 
             if (meta.IsSelf)
-                return new PluginExecutor(meta, PluginExecutor.Special.Self);
+                return new PluginExecutor(meta);
 
             foreach (var dep in meta.Dependencies)
             {
@@ -584,18 +506,14 @@ namespace IPA.Loader
             }
 
             if (meta.IsBare)
-                return new PluginExecutor(meta, PluginExecutor.Special.Bare);
+                return new PluginExecutor(meta);
 
-            var initTimer = Stopwatch.StartNew();
             Load(meta);
-            var assemblyMs = initTimer.Elapsed.TotalMilliseconds;
-            double delegateMs = 0, createMs = 0;
 
             PluginExecutor exec;
             try
             {
                 exec = new PluginExecutor(meta);
-                delegateMs = initTimer.Elapsed.TotalMilliseconds - assemblyMs;
             }
             catch (Exception e)
             {
@@ -619,9 +537,7 @@ namespace IPA.Loader
 
             try
             {
-                var beforeCreate = initTimer.Elapsed.TotalMilliseconds;
                 exec.Create();
-                createMs = initTimer.Elapsed.TotalMilliseconds - beforeCreate;
             }
             catch (Exception e)
             {
@@ -649,7 +565,7 @@ namespace IPA.Loader
             foreach (var feature in meta.Features)
                 try
                 {
-                    feature.AfterInit(meta, exec.Instance);
+                    feature.AfterInit(meta);
                 }
                 catch (Exception e)
                 {
@@ -657,9 +573,6 @@ namespace IPA.Loader
                     Logger.Loader.Critical(e);
                 }
 
-            var totalMs = initTimer.Elapsed.TotalMilliseconds;
-            if (totalMs >= 50)
-                Logger.Loader.Info($"[Timing] Init {meta.Name}: {totalMs:F1} ms (assembly {assemblyMs:F1}, delegates {delegateMs:F1}, create {createMs:F1}, features/other {totalMs - assemblyMs - delegateMs - createMs:F1})");
             return exec;
         }
 
