@@ -5,7 +5,8 @@ using System.Collections.Generic;
 using System.Reflection;
 using System.Threading;
 using System.Runtime.CompilerServices;
-using System.ComponentModel;
+using System.IO;
+using IPA.Config.Providers;
 using IPA.Config.Data;
 
 [assembly: InternalsVisibleTo(IPA.Config.Stores.GeneratedStore.AssemblyVisibilityTarget)]
@@ -31,31 +32,21 @@ namespace IPA.Config.Stores
         {
             void CopyFrom(T source, bool useLock);
         }
-        internal interface IGeneratedPropertyChanged : INotifyPropertyChanged
-        {
-            PropertyChangedEventHandler PropertyChangedEvent { get; }
-        }
-
-        internal class Impl(IGeneratedStore store) : IConfigStore
+        internal class Impl(IGeneratedStore store)
         {
             private readonly IGeneratedStore generated = store;
             private long enteredTransactions;
 
             internal static ConstructorInfo Ctor = typeof(Impl).GetConstructor([ typeof(IGeneratedStore) ]);
 
-            public WaitHandle? SyncObject => null;
-            public static WaitHandle? ImplGetSyncObject(IGeneratedStore s) => FindImpl(s)?.SyncObject;
-            internal static MethodInfo ImplGetSyncObjectMethod = typeof(Impl).GetMethod(nameof(ImplGetSyncObject));
-
+            internal Config? Owner { get; set; }
             public ReaderWriterLockSlim WriteSyncObject { get; } = new();
-            public static ReaderWriterLockSlim? ImplGetWriteSyncObject(IGeneratedStore s) => FindImpl(s)?.WriteSyncObject;
-            internal static MethodInfo ImplGetWriteSyncObjectMethod = typeof(Impl).GetMethod(nameof(ImplGetWriteSyncObject));
 
             internal static MethodInfo ImplSignalChangedMethod = typeof(Impl).GetMethod(nameof(ImplSignalChanged));
             public static void ImplSignalChanged(IGeneratedStore s) => FindImpl(s)?.SignalChanged();
             public void SignalChanged()
             {
-                ConfigRuntime.AddRequiresSave(this);
+                if (Owner != null) ConfigRuntime.AddRequiresSave(Owner);
             }
 
             internal static MethodInfo ImplInvokeChangedMethod = typeof(Impl).GetMethod(nameof(ImplInvokeChanged));
@@ -152,28 +143,15 @@ namespace IPA.Config.Stores
                 return store?.Impl;
             }
 
-            internal static MethodInfo ImplReadFromMethod = typeof(Impl).GetMethod(nameof(ImplReadFrom));
-            public static void ImplReadFrom(IGeneratedStore s, ConfigProvider provider) => FindImpl(s)?.ReadFrom(provider);
-            public void ReadFrom(ConfigProvider provider)
+            public void ReadFrom(FileInfo file)
             {
-                //Logger.Config.Debug($"Generated impl ReadFrom {generated.GetType()}");
-                var values = provider.Load();
-                //Logger.config.Debug($"Read {values}");
-                generated.Deserialize(values);
+                generated.Deserialize(JsonConfigProvider.Load(file));
 
                 using var transaction = generated.ChangeTransaction();
                 generated.OnReload();
             }
 
-            internal static MethodInfo ImplWriteToMethod = typeof(Impl).GetMethod(nameof(ImplWriteTo));
-            public static void ImplWriteTo(IGeneratedStore s, ConfigProvider provider) => FindImpl(s)?.WriteTo(provider);
-            public void WriteTo(ConfigProvider provider)
-            {
-                //Logger.Config.Debug($"Generated impl WriteTo {generated.GetType()}");
-                var values = generated.Serialize();
-                //Logger.config.Debug($"Serialized {values}");
-                provider.Store(values);
-            }
+            public void WriteTo(FileInfo file) => JsonConfigProvider.Store(generated.Serialize(), file);
         }
     }
 }

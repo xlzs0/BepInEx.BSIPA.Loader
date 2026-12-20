@@ -62,11 +62,6 @@ namespace IPA.Loader.Features
 
         static Feature()
         {
-            Reset();
-        }
-
-        internal static void Reset()
-        {
             featureTypes = new()
             {
                 { "IPA.DefineFeature", typeof(DefineFeature) }

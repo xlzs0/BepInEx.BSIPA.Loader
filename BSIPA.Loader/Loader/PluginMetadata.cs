@@ -7,7 +7,6 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
-using SVersion = SemVer.Version;
 using Version = Hive.Versioning.Version;
 
 namespace IPA.Loader
@@ -57,13 +56,6 @@ namespace IPA.Loader
         /// The version of the plugin.
         /// </summary>
         /// <value>the version of the plugin</value>
-        [Obsolete("Use HVersion instead.")]
-        public SVersion Version => new(manifest.Version.ToString());
-
-        /// <summary>
-        /// The version of the plugin.
-        /// </summary>
-        /// <value>the version of the plugin</value>
         public Version HVersion => manifest.Version;
 
         /// <summary>
@@ -90,12 +82,6 @@ namespace IPA.Loader
         /// </summary>
         /// <value>a list of associated files</value>
         public IReadOnlyList<FileInfo> AssociatedFiles { get; private set; } = [];
-
-        /// <summary>
-        /// The name of the resource in the plugin assembly containing the plugin's icon.
-        /// </summary>
-        /// <value>the name of the plugin's icon</value>
-        public string? IconName => manifest.IconPath;
 
         /// <summary>
         /// A link to this plugin's home page, if any.
@@ -138,11 +124,6 @@ namespace IPA.Loader
                     .Select(p => new FileInfo(p)).ToList();
             }
         }
-
-        /// <summary>
-        /// The <see cref="IPA.RuntimeOptions"/> that the plugin specified in its <see cref="PluginAttribute"/>.
-        /// </summary>
-        public RuntimeOptions RuntimeOptions { get; internal set; }
 
         /// <summary>
         /// Gets all of the metadata as a readable string.

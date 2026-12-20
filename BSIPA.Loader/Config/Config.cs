@@ -1,10 +1,8 @@
 ﻿using System;
-using System.Collections.Generic;
 using System.IO;
-using System.Linq;
 using System.Reflection;
 using System.Threading.Tasks;
-using IPA.Config.Providers;
+using IPA.Config.Stores;
 using IPA.Utilities;
 
 namespace IPA.Config
@@ -15,26 +13,6 @@ namespace IPA.Config
     /// </summary>
     public class Config
     {
-        static Config()
-        {
-            JsonConfigProvider.RegisterConfig();
-        }
-
-        /// <summary>
-        /// Specifies that a particular parameter is preferred to use a particular <see cref="IConfigProvider" />. 
-        /// If it is not available, also specifies backups. If none are available, the default is used.
-        /// </summary>
-        [AttributeUsage(AttributeTargets.Parameter)]
-        public sealed class PreferAttribute(params string[] preference) : Attribute
-        {
-            /// <summary>
-            /// The order of preference for the config type. 
-            /// </summary>
-            /// <value>the list of config extensions in order of preference</value>
-            // ReSharper disable once UnusedAutoPropertyAccessor.Global
-            public string[] PreferenceOrder { get; private set; } = preference;
-        }
-
         /// <summary>
         /// Specifies a preferred config name, instead of using the plugin's name.
         /// </summary>
@@ -49,83 +27,32 @@ namespace IPA.Config
             public string Name { get; private set; } = name;
         }
 
-        private static readonly Dictionary<string, IConfigProvider> registeredProviders = [];
-
-        /// <summary>
-        /// Registers a <see cref="IConfigProvider"/> to use for configs.
-        /// </summary>
-        /// <typeparam name="T">the type to register</typeparam>
-        public static void Register<T>() where T : IConfigProvider, new() => Register(typeof(T));
-
-        /// <summary>
-        /// Registers a <see cref="IConfigProvider"/> to use for configs.
-        /// </summary>
-        /// <param name="type">the type to register</param>
-        public static void Register(Type type)
-        {
-            var inst = Activator.CreateInstance(type) as IConfigProvider ?? throw new ArgumentException($"Type not an {nameof(IConfigProvider)}");
-
-            if (registeredProviders.ContainsKey(inst.Extension))
-                throw new InvalidOperationException($"Extension provider for {inst.Extension} already exists");
-
-            registeredProviders.Add(inst.Extension, inst);
-        }
-
-        /// <summary>
-        /// Gets a <see cref="Config"/> object using the specified list of preferred config types.
-        /// </summary>
-        /// <param name="configName">the name of the mod for this config</param>
-        /// <param name="extensions">the preferred config types to try to get</param>
-        /// <returns>a <see cref="Config"/> using the requested format, or of type JSON.</returns>
         public static Config GetConfigFor(string configName, params string[] extensions)
         {
-            var chosenExt = extensions.FirstOrDefault(s => registeredProviders.ContainsKey(s)) ?? "json";
-            var provider = registeredProviders[chosenExt];
-
-            var filename = Path.Combine(UnityGame.UserDataPath, configName + "." + provider.Extension);
-            var config = new Config(configName, provider, new FileInfo(filename));
-
-            ConfigRuntime.RegisterConfig(config);
-
-            return config;
+            var file = new FileInfo(Path.Combine(UnityGame.UserDataPath, configName + ".json"));
+            return new Config(configName, file);
         }
         
         internal static Config GetConfigFor(string modName, ParameterInfo info)
         {
-            var prefs = Array.Empty<string>();
-            if (info.GetCustomAttribute<PreferAttribute>() is PreferAttribute prefer)
-                prefs = prefer.PreferenceOrder;
-            if (info.GetCustomAttribute<NameAttribute>() is NameAttribute name)
-                modName = name.Name;
-
-            return GetConfigFor(modName, prefs);
+            return GetConfigFor(info.GetCustomAttribute<NameAttribute>()?.Name ?? modName);
         }
 
         /// <summary>
         /// Gets the name associated with this <see cref="Config"/> object.
         /// </summary>
         public string Name { get; }
-        /// <summary>
-        /// Gets the <see cref="IConfigProvider"/> associated with this <see cref="Config"/> object.
-        /// </summary>
-        public IConfigProvider Provider { get; }
-
-        internal IConfigStore Store = null;
+        internal GeneratedStoreImpl.Impl Store { get; private set; }
         internal readonly FileInfo File;
-        internal readonly ConfigProvider configProvider;
-        internal int Writes = 0;
+        internal DateTime LastWriteUtc;
 
-        /// <summary>
-        /// Sets this object's <see cref="IConfigStore"/>. Can only be called once.
-        /// </summary>
-        /// <param name="store">the <see cref="IConfigStore"/> to add to this instance</param>
-        /// <exception cref="InvalidOperationException">If this was called before.</exception>
-        public void SetStore(IConfigStore store)
+        internal void SetStore(GeneratedStoreImpl.Impl store)
         {
             if (Store != null)
                 throw new InvalidOperationException($"{nameof(SetStore)} can only be called once");
             Store = store;
-            ConfigRuntime.ConfigChanged();
+            store.Owner = this;
+            ConfigRuntime.RegisterConfig(this);
         }
 
         /// <summary>
@@ -138,10 +65,10 @@ namespace IPA.Config
         /// </summary>
         public Task LoadAsync() => ConfigRuntime.TriggerFileLoad(this);
 
-        private Config(string name, IConfigProvider provider, FileInfo file)
+        private Config(string name, FileInfo file)
         {
-            Name = name; Provider = provider; File = file; 
-            configProvider = new ConfigProvider(file, provider);
+            Name = name;
+            File = file;
         }
     }
 }

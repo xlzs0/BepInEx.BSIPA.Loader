@@ -1,8 +1,6 @@
 ﻿using BepInEx.Logging;
-using IPA.Utilities;
 using System;
 using System.Collections.Generic;
-using System.IO;
 
 namespace IPA.Logging
 {
@@ -10,31 +8,13 @@ namespace IPA.Logging
     /// The default (and standard) <see cref="Logger"/> implementation.
     /// </summary>
     /// <remarks>
-    /// <see cref="StandardLogger"/> uses a multi-threaded approach to logging. All actual I/O is done on another thread,
-    /// where all messaged are guaranteed to be logged in the order they appeared. It is up to the printers to format them.
-    ///
     /// This logger supports child loggers. Use <see cref="LoggerExtensions.GetChildLogger"/> to safely get a child.
-    /// The modification of printers on a parent are reflected down the chain.
     /// </remarks>
     public class StandardLogger : Logger
     {
-        /// <summary>
-        /// The <see cref="TextWriter"/> for writing directly to the console window, or stdout if no window open.
-        /// </summary>
-        /// <value>a <see cref="TextWriter"/> for the current primary text output</value>
-        //public static TextWriter ConsoleWriter { get; set; } = ConsoleManager.ConsoleStream ?? ConsoleManager.StandardOutStream;
-
         private readonly string logName;
 
         protected ManualLogSource BepInExLogger { get; set; }
-
-        /// <summary>
-        /// All levels defined by this filter will be sent to loggers. All others will be ignored.
-        /// </summary>
-        /// <value>the global filter level</value>
-        public static LogLevel PrintFilter { get; internal set; } = LogLevel.All;
-
-        private readonly List<LogPrinter> printers = [];
 
         private readonly Dictionary<string, StandardLogger> children = [];
 
@@ -50,9 +30,6 @@ namespace IPA.Logging
             BepInExLogger = BepInEx.Logging.Logger.CreateLogSource(name);
         }
 
-        /// <summary>
-        /// Gets a child printer with the given name, either constructing a new one or using one that was already made.
-        /// </summary>
         /// <param name="name"></param>
         /// <returns>a child <see cref="StandardLogger"/> with the given sub-name</returns>
         internal StandardLogger GetChild(string name)
@@ -67,15 +44,6 @@ namespace IPA.Logging
         }
 
         /// <summary>
-        /// Adds a log printer to the logger.
-        /// </summary>
-        /// <param name="printer">the printer to add</param>
-        public void AddPrinter(LogPrinter printer)
-        {
-            printers.Add(printer);
-        }
-
-        /// <summary>
         /// Logs a specific message at a given level.
         /// </summary>
         /// <param name="level">the message level</param>
@@ -84,24 +52,6 @@ namespace IPA.Logging
         {
             if (message == null)
                 throw new ArgumentNullException(nameof(message));
-
-            var time = Utils.CurrentTime();
-            foreach (var printer in printers)
-            {
-                try
-                {
-                    if (((byte)level & (byte)printer.Filter) != 0)
-                    {
-                        printer.LastUse = time;
-                        printer.Print(level, time, logName, message);
-                    }
-                }
-                catch (Exception e)
-                {
-                    // do something sane in the face of an error
-                    BepInExLogger.LogError($"printer errored: {e}");
-                }
-            }
 
             BepInExLogger.Log(ConvertToBepInExLogLevel(level), message);
         }

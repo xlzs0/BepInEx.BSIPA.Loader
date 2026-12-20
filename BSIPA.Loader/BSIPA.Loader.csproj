@@ -4,7 +4,6 @@
     <TargetFramework>net472</TargetFramework>
     <Deterministic>true</Deterministic>
     <LangVersion>latest</LangVersion>
-    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <DefineConstants>$(DefineConstants);NET4</DefineConstants>
     <RootNamespace>IPA.Loader</RootNamespace>
     <AssemblyName>IPA.Loader</AssemblyName>
@@ -38,6 +37,5 @@
     <EmbeddedResource Include="Loader\description.md" />
     <EmbeddedResource Include="Loader\manifest.json" />
     <PackageReference Include="Hive.Versioning.Standalone" Version="0.1.0-gh944.1" />
-    <ProjectReference Include="..\SemVer\SemVer.csproj" />
   </ItemGroup>
 </Project>

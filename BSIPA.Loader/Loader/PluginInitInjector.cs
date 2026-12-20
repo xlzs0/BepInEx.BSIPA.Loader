@@ -31,15 +31,6 @@ namespace IPA.Loader
     /// <item>
     /// <term><see cref="Config.Config"/></term>
     /// <description>A <see cref="Config.Config"/> object for the plugin being injected.
-    /// <para>
-    /// These parameters may have <see cref="Config.Config.NameAttribute"/> and <see cref="Config.Config.PreferAttribute"/> to control
-    /// how it is constructed.
-    /// </para>
-    /// </description>
-    /// </item>
-    /// <item>
-    /// <term><see cref="IAntiMalware"/></term>
-    /// <description>The <see cref="IAntiMalware"/> instance which should be used for any potentially dangerous files.</description>
     /// </item>
     /// </list>
     /// For all of the default injectors, only one of each will be generated, and any later parameters will recieve the same value as the first one.
@@ -57,82 +48,23 @@ namespace IPA.Loader
         public delegate object? InjectParameter(object? previous, ParameterInfo param, PluginMetadata meta);
 
         /// <summary>
-        /// A provider for parameter injectors to request injected values themselves.
-        /// </summary>
-        /// <remarks>
-        /// Some injectors may look at attributes on the parameter to gain additional information about what it should provide.
-        /// If an injector wants to allow end users to affect the things it requests, it may pass the parameter it is currently
-        /// injecting for to this delegate along with a type override to select some other type.
-        /// </remarks>
-        /// <param name="forParam">the parameter that this is providing for.</param>
-        /// <param name="typeOverride">an optional override for the parameter type.</param>
-        /// <returns>the value that would otherwise be injected.</returns>
-        public delegate object? InjectedValueProvider(ParameterInfo forParam, Type? typeOverride = null);
-
-        /// <summary>
-        /// A typed injector for a plugin's Init method. When registered, called for all associated types. If it returns null, the default for the type will be used.
-        /// </summary>
-        /// <param name="previous">the previous return value of the function, or <see langword="null"/> if never called for plugin.</param>
-        /// <param name="param">the <see cref="ParameterInfo"/> of the parameter being injected.</param>
-        /// <param name="meta">the <see cref="PluginMetadata"/> for the plugin being loaded.</param>
-        /// <param name="provider">an <see cref="InjectedValueProvider"/> to allow the injector to request injected values.</param>
-        /// <returns>the value to inject into that parameter.</returns>
-        public delegate object? InjectParameterNested(object? previous, ParameterInfo param, PluginMetadata meta, InjectedValueProvider provider);
-
-        /// <summary>
-        /// Invokes the provider with <paramref name="param"/> and <typeparamref name="T"/> and casts the result to <typeparamref name="T"/>.
-        /// </summary>
-        /// <typeparam name="T">the type of object to be injected</typeparam>
-        /// <param name="provider">the provider to invoke.</param>
-        /// <param name="param">the parameter to provide for</param>
-        /// <returns>the value requested, or <see langword="null"/>.</returns>
-        public static T? Inject<T>(this InjectedValueProvider provider, ParameterInfo param)
-            => (T?)provider?.Invoke(param, typeof(T));
-
-        /// <summary>
         /// Adds an injector to be used when calling future plugins' Init methods.
         /// </summary>
         /// <param name="type">the type of the parameter.</param>
         /// <param name="injector">the function to call for injection.</param>
         public static void AddInjector(Type type, InjectParameter injector)
-            => AddInjector(type, (pre, par, met, pro) => injector(pre, par, met));
+            => injectors.Add(new TypedInjector(type, injector));
 
-        /// <summary>
-        /// Adds an injector to be used when calling future plugins' Init methods.
-        /// </summary>
-        /// <param name="type">the type of the parameter.</param>
-        /// <param name="injector">the function to call for injection.</param>
-        public static void AddInjector(Type type, InjectParameterNested injector)
+        private readonly struct TypedInjector(Type type, InjectParameter injector)
         {
-            injectors.Add(new TypedInjector(type, injector));
-        }
-
-        private struct TypedInjector(Type t, InjectParameterNested i) : IEquatable<TypedInjector>
-        {
-            public Type Type = t;
-            public InjectParameterNested Injector = i;
-
-            public readonly object? Inject(object? prev, ParameterInfo info, PluginMetadata meta, InjectedValueProvider provider)
-                => Injector(prev, info, meta, provider);
-
-            public readonly bool Equals(TypedInjector other)
-                => Type == other.Type && Injector == other.Injector;
-
-            public readonly override bool Equals(object obj) 
-                => obj is TypedInjector i && Equals(i);
-
-
-            public readonly override int GetHashCode()
-                => Type.GetHashCode() ^ Injector.GetHashCode();
-
-            public static bool operator ==(TypedInjector a, TypedInjector b) => a.Equals(b);
-            public static bool operator !=(TypedInjector a, TypedInjector b) => !a.Equals(b);
+            public readonly Type Type = type;
+            public readonly InjectParameter Injector = injector;
         }
 
         private static readonly List<TypedInjector> injectors = [
-            new TypedInjector(typeof(Logger), (prev, param, meta, _) => prev ?? new StandardLogger(meta.Name)),
-            new TypedInjector(typeof(PluginMetadata), (prev, param, meta, _) => prev ?? meta),
-            new TypedInjector(typeof(Config.Config), (prev, param, meta, _) => prev ?? Config.Config.GetConfigFor(meta.Name, param)),
+            new TypedInjector(typeof(Logger), (prev, param, meta) => prev ?? new StandardLogger(meta.Name)),
+            new TypedInjector(typeof(PluginMetadata), (prev, param, meta) => prev ?? meta),
+            new TypedInjector(typeof(Config.Config), (prev, param, meta) => prev ?? Config.Config.GetConfigFor(meta.Name, param)),
         ];
 
         private static int? MatchPriority(Type target, Type source)
@@ -161,7 +93,7 @@ namespace IPA.Loader
         internal static Expression InjectedCallExpr(ParameterInfo[] initParams, Expression meta, Expression persistVar, Func<IEnumerable<Expression>, Expression> exprGen)
         {
             var arr = ExpressionEx.Variable(typeof(object[]), "initArr");
-            return ExpressionEx.Block([ arr ],
+            return ExpressionEx.Block([arr],
                 ExpressionEx.Assign(arr, Expression.Call(InjectMethod, Expression.Constant(initParams), meta, persistVar)),
                 exprGen(initParams
                             .Select(p => p.ParameterType)
@@ -170,11 +102,10 @@ namespace IPA.Loader
         }
 
         private static object? InjectForParameter(
-            Dictionary<TypedInjector, object?> previousValues, 
+            Dictionary<TypedInjector, object?> previousValues,
             PluginMetadata meta,
             ParameterInfo param,
-            Type paramType,
-            InjectedValueProvider provider)
+            Type paramType)
         {
             var value = paramType.GetDefault();
 
@@ -188,11 +119,8 @@ namespace IPA.Loader
             // this tries injectors in order of closest match by type provided 
             foreach (var pair in toUse)
             {
-                object? prev = null;
-                if (previousValues.ContainsKey(pair))
-                    prev = previousValues[pair];
-
-                var val = pair.Inject(prev, param, meta, provider);
+                previousValues.TryGetValue(pair, out var prev);
+                var val = pair.Injector(prev, param, meta);
 
                 previousValues[pair] = val;
 
@@ -204,45 +132,10 @@ namespace IPA.Loader
             return value;
         }
 
-        private class InjectedValueProviderWrapperImplementation
-        {
-            public Dictionary<TypedInjector, object?> PreviousValues { get; }
-
-            public PluginMetadata Meta { get; }
-
-            public InjectedValueProvider Provider { get; }
-
-            public InjectedValueProviderWrapperImplementation(PluginMetadata meta)
-            {
-                Meta = meta;
-                PreviousValues = [];
-                Provider = Inject;
-            }
-
-            private object? Inject(ParameterInfo param, Type? typeOverride = null)
-                => InjectForParameter(PreviousValues, Meta, param, typeOverride ?? param.ParameterType, Provider);
-        }
-
         internal static object?[] Inject(ParameterInfo[] initParams, PluginMetadata meta, ref object? persist)
         {
-            var initArgs = new List<object?>();
-
-            if (persist is not InjectedValueProviderWrapperImplementation impl || impl.Meta != meta)
-            {
-                impl = new(meta);
-                persist = impl;
-            }
-
-            foreach (var param in initParams)
-            {
-                var paramType = param.ParameterType;
-
-                var value = InjectForParameter(impl.PreviousValues, meta, param, paramType, impl.Provider);
-
-                initArgs.Add(value);
-            }
-
-            return [..initArgs];
+            var previous = (Dictionary<TypedInjector, object?>)(persist ??= new Dictionary<TypedInjector, object?>());
+            return [.. initParams.Select(p => InjectForParameter(previous, meta, p, p.ParameterType))];
         }
     }
 }

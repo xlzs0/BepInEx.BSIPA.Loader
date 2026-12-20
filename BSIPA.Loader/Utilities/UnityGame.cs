@@ -59,31 +59,6 @@ namespace IPA.Utilities
             => mainThread = Thread.CurrentThread;
 
         /// <summary>
-        /// The different types of releases of the game.
-        /// </summary>
-        public enum Release
-        {
-            /// <summary>
-            /// Indicates a Steam release.
-            /// </summary>
-            Steam,
-            /// <summary>
-            /// Indicates a non-Steam release.
-            /// </summary>
-            Other
-        }
-
-        private static Release? _releaseCache;
-        /// <summary>
-        /// Gets the <see cref="Release"/> type of this installation of Beat Saber
-        /// </summary>
-        /// <remarks>
-        /// This only gives a
-        /// </remarks>
-        /// <value>the type of release this is</value>
-        public static Release ReleaseType => _releaseCache ??= CheckIsSteam() ? Release.Steam : Release.Other;
-
-        /// <summary>
         /// Gets the path to the game's install directory.
         /// </summary>
         /// <value>the path of the game install directory</value>
@@ -109,13 +84,6 @@ namespace IPA.Utilities
         /// </summary>
         /// <value>the path to the user data directory</value>
         public static string UserDataPath => Path.Combine(InstallPath, "UserData");
-
-        private static bool CheckIsSteam()
-        {
-            var installDirInfo = new DirectoryInfo(InstallPath);
-            return installDirInfo.Parent?.Name == "common"
-                && installDirInfo.Parent?.Parent?.Name == "steamapps";
-        }
     }
 
     /// <summary>

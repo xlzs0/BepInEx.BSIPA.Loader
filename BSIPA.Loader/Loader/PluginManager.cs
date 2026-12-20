@@ -12,7 +12,7 @@ namespace IPA.Loader
     /// The manager class for all plugins.
     /// </summary>
     public static class PluginManager
-    {        
+    {
         private readonly static List<PluginExecutor> _bsPlugins = [];
         internal static IEnumerable<PluginExecutor> BSMetas => _bsPlugins;
 
@@ -45,8 +45,7 @@ namespace IPA.Loader
         /// </summary>
         /// <param name="name">the ID of the disabled plugin to get</param>
         /// <returns>the metadata for the corresponding plugin</returns>
-        public static PluginMetadata GetDisabledPluginFromId(string name) =>
-            DisabledPlugins.FirstOrDefault(p => p.Id == name);
+        public static PluginMetadata GetDisabledPluginFromId(string name) => null;
 
         /// <summary>
         /// Checks if a given plugin is disabled.
@@ -116,13 +115,7 @@ namespace IPA.Loader
         /// Gets a list of disabled BSIPA plugins.
         /// </summary>
         /// <value>a collection of all disabled plugins as <see cref="PluginMetadata"/></value>
-        public static IEnumerable<PluginMetadata> DisabledPlugins => PluginLoader.DisabledPlugins;
-
-        /// <summary>
-        /// Gets a read-only dictionary of an ignored plugin to the reason it was ignored, as an <see cref="IgnoreReason"/>.
-        /// </summary>
-        /// <value>a dictionary of <see cref="PluginMetadata"/> to <see cref="IgnoreReason"/> of ignored plugins</value>
-        public static Dictionary<PluginMetadata, IgnoreReason> IgnoredPlugins => PluginLoader.ignoredPlugins;
+        public static IEnumerable<PluginMetadata> DisabledPlugins => [];
 
         internal static void Load()
         {

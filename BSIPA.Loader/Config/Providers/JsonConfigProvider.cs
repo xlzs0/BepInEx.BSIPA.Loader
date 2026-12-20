@@ -9,43 +9,32 @@ using System.ComponentModel;
 using System.IO;
 using System.Collections.Generic;
 using Boolean = IPA.Config.Data.Boolean;
-using System.Threading.Tasks;
+using System.Threading;
 
 namespace IPA.Config.Providers
 {
-    internal class JsonConfigProvider : IConfigProvider
+    internal static class JsonConfigProvider
     {
-        public static void RegisterConfig()
-        {
-            Config.Register<JsonConfigProvider>();
-        }
-
-        public string Extension => "json";
-
-        public Value Load(FileInfo file)
+        public static Value Load(FileInfo file)
         {
             if (!file.Exists) return Value.Null();
 
-            try
+            for (var attempt = 0; ; attempt++)
             {
-                JToken jtok;
-                using (var sreader = new StreamReader(file.OpenRead()))
+                try
                 {
-                    using var jreader = new JsonTextReader(sreader);
-                    jtok = JToken.ReadFrom(jreader);
+                    using var stream = new StreamReader(file.OpenRead());
+                    using var reader = new JsonTextReader(stream);
+                    return VisitToValue(JToken.ReadFrom(reader));
                 }
-
-                return VisitToValue(jtok);
-            }
-            catch (Exception e)
-            {
-                Logger.Config.Error($"Error reading JSON file {file.FullName}; ignoring");
-                Logger.Config.Error(e);
-                return Value.Null();
+                catch (IOException) when (attempt < 4)
+                {
+                    Thread.Sleep(25);
+                }
             }
         }
 
-        private Value VisitToValue(JToken tok)
+        private static Value VisitToValue(JToken tok)
         {
             if (tok == null) return Value.Null();
 
@@ -115,7 +104,7 @@ namespace IPA.Config.Providers
             }
         }
 
-        public void Store(Value value, FileInfo file)
+        public static void Store(Value value, FileInfo file)
         {
             if (!file.Directory.Exists)
                 file.Directory.Create();
@@ -138,7 +127,7 @@ namespace IPA.Config.Providers
             }
         }
 
-        private JToken VisitToToken(Value val) 
+        private static JToken VisitToToken(Value val)
         { 
             switch (val)
             {

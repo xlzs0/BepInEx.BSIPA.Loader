@@ -4,7 +4,6 @@ using IPA.JsonConverters;
 using IPA.Utilities;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
-using SemVer;
 using System;
 using System.Collections.Generic;
 using AlmostVersionConverter = IPA.JsonConverters.AlmostVersionConverter;
@@ -46,9 +45,6 @@ namespace IPA.Loader
 
         [JsonProperty("loadAfter", Required = Required.DisallowNull)]
         public string[] LoadAfter = [];
-
-        [JsonProperty("icon", Required = Required.DisallowNull)]
-        public string? IconPath = null;
 
         [JsonProperty("files", Required = Required.DisallowNull)]
         public string[] Files = [];

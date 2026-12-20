@@ -1,23 +1,11 @@
 ﻿#nullable enable
-using IPA.Config.Data;
-using IPA.Config.Stores.Attributes;
-using IPA.Logging;
 using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using System.Reflection.Emit;
-using System.Text;
-using System.Threading;
-using System.Threading.Tasks;
-using System.Linq.Expressions;
 using System.Runtime.CompilerServices;
-using System.IO;
-using Boolean = IPA.Config.Data.Boolean;
-using System.Collections;
 using IPA.Utilities;
-using System.ComponentModel;
-using System.Collections.Concurrent;
 using IPA.Utilities.Async;
 
 [assembly: InternalsVisibleTo(IPA.Config.Stores.GeneratedStore.AssemblyVisibilityTarget)]
@@ -28,69 +16,24 @@ namespace IPA.Config.Stores
     {
         public static T Create<T>() where T : class => (T)Create(typeof(T));
 
-        public static IConfigStore Create(Type type) => Create(type, null);
+        public static IGeneratedStore Create(Type type) => Create(type, null);
 
         private static readonly MethodInfo CreateGParent =
             typeof(GeneratedStoreImpl).GetMethod(nameof(Create), BindingFlags.NonPublic | BindingFlags.Static, null,
                                              CallingConventions.Any, [ typeof(IGeneratedStore) ], []);
         internal static T Create<T>(IGeneratedStore? parent) where T : class => (T)Create(typeof(T), parent);
 
-        private static IConfigStore Create(Type type, IGeneratedStore? parent)
-            => GetCreator(type)(parent);
+        private static IGeneratedStore Create(Type type, IGeneratedStore? parent)
+            => generatedCreators.GetOrAdd(type, MakeCreator)(parent);
 
-        private static readonly SingleCreationValueCache<Type, (GeneratedStoreCreator ctor, Type type)> generatedCreators = new();
-
-        private static (GeneratedStoreCreator ctor, Type type) GetCreatorAndGeneratedType(Type t)
-            => generatedCreators.GetOrAdd(t, MakeCreator);
-
-        internal static GeneratedStoreCreator GetCreator(Type t)
-            => GetCreatorAndGeneratedType(t).ctor;
-
-        internal static Type GetGeneratedType(Type t)
-            => GetCreatorAndGeneratedType(t).type;
+        private static readonly SingleCreationValueCache<Type, GeneratedStoreCreator> generatedCreators = new();
 
         internal const string GeneratedAssemblyName = "IPA.Config.Generated";
 
-        private static AssemblyBuilder? assembly;
-        private static AssemblyBuilder Assembly
-        {
-            get
-            {
-                if (assembly == null)
-                {
-                    var name = new AssemblyName(GeneratedAssemblyName);
-                    assembly = AppDomain.CurrentDomain.DefineDynamicAssembly(name, AssemblyBuilderAccess.RunAndSave);
-                }
+        private static readonly ModuleBuilder Module = AppDomain.CurrentDomain
+            .DefineDynamicAssembly(new AssemblyName(GeneratedAssemblyName), AssemblyBuilderAccess.Run)
+            .DefineDynamicModule(GeneratedAssemblyName);
 
-                return assembly;
-            }
-        }
-
-        internal static void DebugSaveAssembly(string file)
-        {
-            try
-            {
-                Assembly.Save(file);
-            }
-            catch (Exception ex)
-            {
-                Logger.Config.Error(ex);
-            }
-        }
-
-        private static ModuleBuilder? module;
-        private static ModuleBuilder Module
-        {
-            get
-            {
-                if (module == null)
-                    module = Assembly.DefineDynamicModule(Assembly.GetName().Name, Assembly.GetName().Name + ".dll");
-
-                return module;
-            }
-        }
-
-        // TODO: does this need to be a SingleCreationValueCache or similar?
         private static readonly Dictionary<Type, Dictionary<Type, FieldInfo>> TypeRequiredConverters = [];
         private static void CreateAndInitializeConvertersFor(Type type, IEnumerable<SerializedMemberInfo> structure)
         {

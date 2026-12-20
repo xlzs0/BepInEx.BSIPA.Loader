@@ -1,6 +1,5 @@
 ﻿#nullable enable
 using IPA.Config.Data;
-using IPA.Config.Stores.Attributes;
 using IPA.Logging;
 using System;
 using System.ComponentModel;
@@ -8,17 +7,16 @@ using System.Linq;
 using System.Linq.Expressions;
 using System.Reflection;
 using System.Reflection.Emit;
-using System.Threading;
 
 namespace IPA.Config.Stores
 {
     internal static partial class GeneratedStoreImpl
     {
 
-        internal delegate IConfigStore GeneratedStoreCreator(IGeneratedStore? parent);
+        internal delegate IGeneratedStore GeneratedStoreCreator(IGeneratedStore? parent);
         private static void GetMethodThis(ILGenerator il) => il.Emit(OpCodes.Ldarg_0);
 
-        private static (GeneratedStoreCreator ctor, Type type) MakeCreator(Type type)
+        private static GeneratedStoreCreator MakeCreator(Type type)
         { // note that this does not and should not use converters by default for everything
             if (!type.IsClass) throw new ArgumentException("Config type is not a class");
 
@@ -40,7 +38,6 @@ namespace IPA.Config.Stores
             if (baseChangeTransaction != null && IsMethodInvalid(baseChangeTransaction, typeof(IDisposable))) baseChangeTransaction = null;
 
             var isINotifyPropertyChanged = type.FindInterfaces((i, t) => i == (Type)t, typeof(INotifyPropertyChanged)).Length != 0;
-            var hasNotifyAttribute = type.GetCustomAttribute<NotifyPropertyChangesAttribute>() != null;
 
             var structure = ReadObjectMembers(type);
             if (!structure.Any())
@@ -102,170 +99,29 @@ namespace IPA.Config.Stores
 
             #region INotifyPropertyChanged
             MethodBuilder? notifyChanged = null;
-            if (isINotifyPropertyChanged || hasNotifyAttribute)
+            if (isINotifyPropertyChanged)
             {
-                // we don't actually want to notify if the base class implements it
-                if (isINotifyPropertyChanged)
+                var raisePropertyChanged = type.GetMethod("RaisePropertyChanged",
+                    BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.FlattenHierarchy,
+                    null, [ typeof(string) ], []);
+                if (raisePropertyChanged != null && !raisePropertyChanged.IsPrivate)
                 {
-                    var ExistingRaisePropertyChanged = type.GetMethod("RaisePropertyChanged", 
-                        BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.FlattenHierarchy,
-                        null, [ typeof(string) ], []);
-                    if (ExistingRaisePropertyChanged != null && !ExistingRaisePropertyChanged.IsPrivate)
-                    {
-                        notifyChanged = typeBuilder.DefineMethod("<>NotifyChanged",
-                            MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.Final, null, [ typeof(string) ]);
-
-                        {
-                            var il = notifyChanged.GetILGenerator();
-
-                            il.Emit(OpCodes.Ldarg_0);
-                            il.Emit(OpCodes.Ldarg_1);
-                            il.Emit(OpCodes.Call, ExistingRaisePropertyChanged);
-                            il.Emit(OpCodes.Ret);
-                        }
-                    }
-                    else
-                    {
-                        Logger.Default.Critical($"Type '{type.FullName}' implements INotifyPropertyChanged but does not have an accessible " +
-                            "'RaisePropertyChanged(string)' method, automatic raising of PropertyChanged event is disabled.");
-                    }
-                }
-                else
-                {
-                    var INotifyPropertyChanged_t = typeof(INotifyPropertyChanged);
-                    typeBuilder.AddInterfaceImplementation(INotifyPropertyChanged_t);
-
-                    var INotifyPropertyChanged_PropertyChanged =
-                        INotifyPropertyChanged_t.GetEvent(nameof(INotifyPropertyChanged.PropertyChanged));
-
-                    var PropertyChangedEventHandler_t = typeof(PropertyChangedEventHandler);
-                    var PropertyChangedEventHander_Invoke = PropertyChangedEventHandler_t.GetMethod(nameof(PropertyChangedEventHandler.Invoke));
-
-                    var PropertyChangedEventArgs_t = typeof(PropertyChangedEventArgs);
-                    var PropertyChangedEventArgs_ctor = PropertyChangedEventArgs_t.GetConstructor([ typeof(string) ]);
-                    
-                    var Delegate_t = typeof(Delegate);
-                    var Delegate_Combine = Delegate_t.GetMethod(nameof(Delegate.Combine), BindingFlags.Static | BindingFlags.Public, null,
-                                                                [ Delegate_t, Delegate_t ], []);
-                    var Delegate_Remove = Delegate_t.GetMethod(nameof(Delegate.Remove), BindingFlags.Static | BindingFlags.Public, null,
-                                                                [ Delegate_t, Delegate_t ], []);
-
-                    var CompareExchange = typeof(Interlocked).GetMethods()
-                        .Where(m => m.Name == nameof(Interlocked.CompareExchange))
-                        .Where(m => m.ContainsGenericParameters)
-                        .Where(m => m.GetParameters().Length == 3).First()
-                            .MakeGenericMethod(PropertyChangedEventHandler_t);
-
-                    var basePropChangedEvent = type.GetEvents()
-                        .Where(e => e.GetAddMethod().GetBaseDefinition().DeclaringType == INotifyPropertyChanged_t)
-                        .FirstOrDefault();
-                    var basePropChangedAdd = basePropChangedEvent?.GetAddMethod();
-                    var basePropChangedRemove = basePropChangedEvent?.GetRemoveMethod();
-
-                    var PropertyChanged_backing = typeBuilder.DefineField("<event>PropertyChanged", PropertyChangedEventHandler_t, FieldAttributes.Private);
-
-                    var add_PropertyChanged = typeBuilder.DefineMethod("<add>PropertyChanged",
-                        MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.Final | MethodAttributes.Virtual,
-                        null, [ PropertyChangedEventHandler_t ]);
-                    typeBuilder.DefineMethodOverride(add_PropertyChanged, INotifyPropertyChanged_PropertyChanged.GetAddMethod());
-                    if (basePropChangedAdd != null)
-                        typeBuilder.DefineMethodOverride(add_PropertyChanged, basePropChangedAdd);
-
-                    {
-                        var il = add_PropertyChanged.GetILGenerator();
-
-                        var loopLabel = il.DefineLabel();
-                        var delTemp = il.DeclareLocal(PropertyChangedEventHandler_t);
-
-                        il.Emit(OpCodes.Ldarg_0);
-                        il.Emit(OpCodes.Ldfld, PropertyChanged_backing);
-
-                        il.MarkLabel(loopLabel);
-                        il.Emit(OpCodes.Stloc, delTemp);
-
-                        il.Emit(OpCodes.Ldarg_0);
-                        il.Emit(OpCodes.Ldflda, PropertyChanged_backing);
-
-                        il.Emit(OpCodes.Ldloc, delTemp);
-                        il.Emit(OpCodes.Ldarg_1);
-                        il.Emit(OpCodes.Call, Delegate_Combine);
-                        il.Emit(OpCodes.Castclass, PropertyChangedEventHandler_t);
-
-                        il.Emit(OpCodes.Ldloc, delTemp);
-                        il.Emit(OpCodes.Call, CompareExchange);
-
-                        il.Emit(OpCodes.Dup);
-                        il.Emit(OpCodes.Ldloc, delTemp);
-                        il.Emit(OpCodes.Bne_Un_S, loopLabel);
-
-                        il.Emit(OpCodes.Pop);
-                        il.Emit(OpCodes.Ret);
-                    }
-
-                    var remove_PropertyChanged = typeBuilder.DefineMethod("<remove>PropertyChanged",
-                        MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.Final | MethodAttributes.Virtual,
-                        null, [ PropertyChangedEventHandler_t ]);
-                    typeBuilder.DefineMethodOverride(remove_PropertyChanged, INotifyPropertyChanged_PropertyChanged.GetRemoveMethod());
-                    if (basePropChangedRemove != null)
-                        typeBuilder.DefineMethodOverride(remove_PropertyChanged, basePropChangedRemove);
-
-                    {
-                        var il = remove_PropertyChanged.GetILGenerator();
-
-                        var loopLabel = il.DefineLabel();
-                        var delTemp = il.DeclareLocal(PropertyChangedEventHandler_t);
-
-                        il.Emit(OpCodes.Ldarg_0);
-                        il.Emit(OpCodes.Ldfld, PropertyChanged_backing);
-
-                        il.MarkLabel(loopLabel);
-                        il.Emit(OpCodes.Stloc, delTemp);
-
-                        il.Emit(OpCodes.Ldarg_0);
-                        il.Emit(OpCodes.Ldflda, PropertyChanged_backing);
-
-                        il.Emit(OpCodes.Ldloc, delTemp);
-                        il.Emit(OpCodes.Ldarg_1);
-                        il.Emit(OpCodes.Call, Delegate_Remove);
-                        il.Emit(OpCodes.Castclass, PropertyChangedEventHandler_t);
-
-                        il.Emit(OpCodes.Ldloc, delTemp);
-                        il.Emit(OpCodes.Call, CompareExchange);
-
-                        il.Emit(OpCodes.Dup);
-                        il.Emit(OpCodes.Ldloc, delTemp);
-                        il.Emit(OpCodes.Bne_Un_S, loopLabel);
-
-                        il.Emit(OpCodes.Pop);
-                        il.Emit(OpCodes.Ret);
-                    }
-
-                    var PropertyChanged_event = typeBuilder.DefineEvent(nameof(INotifyPropertyChanged.PropertyChanged), EventAttributes.None, PropertyChangedEventHandler_t);
-                    PropertyChanged_event.SetAddOnMethod(add_PropertyChanged);
-                    PropertyChanged_event.SetRemoveOnMethod(remove_PropertyChanged);
-
                     notifyChanged = typeBuilder.DefineMethod("<>NotifyChanged",
                         MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.Final, null, [ typeof(string) ]);
 
                     {
                         var il = notifyChanged.GetILGenerator();
 
-                        var invokeNonNull = il.DefineLabel();
-
-                        il.Emit(OpCodes.Ldarg_0);
-                        il.Emit(OpCodes.Ldfld, PropertyChanged_backing);
-                        il.Emit(OpCodes.Dup);
-                        il.Emit(OpCodes.Brtrue, invokeNonNull);
-                        il.Emit(OpCodes.Pop);
-                        il.Emit(OpCodes.Ret);
-
-                        il.MarkLabel(invokeNonNull);
                         il.Emit(OpCodes.Ldarg_0);
                         il.Emit(OpCodes.Ldarg_1);
-                        il.Emit(OpCodes.Newobj, PropertyChangedEventArgs_ctor);
-                        il.Emit(OpCodes.Call, PropertyChangedEventHander_Invoke);
+                        il.Emit(OpCodes.Call, raisePropertyChanged);
                         il.Emit(OpCodes.Ret);
                     }
+                }
+                else
+                {
+                    Logger.Default.Critical($"Type '{type.FullName}' implements INotifyPropertyChanged but does not have an accessible " +
+                        "'RaisePropertyChanged(string)' method, automatic raising of PropertyChanged event is disabled.");
                 }
             }
             #endregion
@@ -412,75 +268,6 @@ namespace IPA.Config.Stores
                     }
                 }
 
-                il.Emit(OpCodes.Ret);
-            }
-            #endregion
-            #endregion
-
-            #region IConfigStore
-            typeBuilder.AddInterfaceImplementation(typeof(IConfigStore));
-
-            var IConfigStore_t = typeof(IConfigStore);
-            var IConfigStore_GetSyncObject = IConfigStore_t.GetProperty(nameof(IConfigStore.SyncObject)).GetGetMethod();
-            var IConfigStore_GetWriteSyncObject = IConfigStore_t.GetProperty(nameof(IConfigStore.WriteSyncObject)).GetGetMethod();
-            var IConfigStore_WriteTo = IConfigStore_t.GetMethod(nameof(IConfigStore.WriteTo));
-            var IConfigStore_ReadFrom = IConfigStore_t.GetMethod(nameof(IConfigStore.ReadFrom));
-
-            #region IConfigStore.SyncObject
-            var syncObjProp = typeBuilder.DefineProperty(nameof(IConfigStore.SyncObject), PropertyAttributes.None, IConfigStore_GetSyncObject.ReturnType, null);
-            var syncObjPropGet = typeBuilder.DefineMethod($"<g>{nameof(IConfigStore.SyncObject)}", virtualPropertyMethodAttr, syncObjProp.PropertyType, Type.EmptyTypes);
-            syncObjProp.SetGetMethod(syncObjPropGet);
-            typeBuilder.DefineMethodOverride(syncObjPropGet, IConfigStore_GetSyncObject);
-
-            {
-                var il = syncObjPropGet.GetILGenerator();
-
-                il.Emit(OpCodes.Ldarg_0);
-                il.Emit(OpCodes.Tailcall);
-                il.Emit(OpCodes.Call, Impl.ImplGetSyncObjectMethod);
-                il.Emit(OpCodes.Ret);
-            }
-            #endregion
-            #region IConfigStore.WriteSyncObject
-            var writeSyncObjProp = typeBuilder.DefineProperty(nameof(IConfigStore.WriteSyncObject), PropertyAttributes.None, IConfigStore_GetWriteSyncObject.ReturnType, null);
-            var writeSyncObjPropGet = typeBuilder.DefineMethod($"<g>{nameof(IConfigStore.WriteSyncObject)}", virtualPropertyMethodAttr, writeSyncObjProp.PropertyType, Type.EmptyTypes);
-            writeSyncObjProp.SetGetMethod(writeSyncObjPropGet);
-            typeBuilder.DefineMethodOverride(writeSyncObjPropGet, IConfigStore_GetWriteSyncObject);
-
-            {
-                var il = writeSyncObjPropGet.GetILGenerator();
-
-                il.Emit(OpCodes.Ldarg_0);
-                il.Emit(OpCodes.Tailcall);
-                il.Emit(OpCodes.Call, Impl.ImplGetWriteSyncObjectMethod);
-                il.Emit(OpCodes.Ret);
-            }
-            #endregion
-            #region IConfigStore.WriteTo
-            var writeTo = typeBuilder.DefineMethod($"<>{nameof(IConfigStore.WriteTo)}", virtualMemberMethod, null, [ typeof(ConfigProvider) ]);
-            typeBuilder.DefineMethodOverride(writeTo, IConfigStore_WriteTo);
-
-            {
-                var il = writeTo.GetILGenerator();
-
-                il.Emit(OpCodes.Ldarg_0);
-                il.Emit(OpCodes.Ldarg_1);
-                il.Emit(OpCodes.Tailcall);
-                il.Emit(OpCodes.Call, Impl.ImplWriteToMethod);
-                il.Emit(OpCodes.Ret);
-            }
-            #endregion
-            #region IConfigStore.ReadFrom
-            var readFrom = typeBuilder.DefineMethod($"<>{nameof(IConfigStore.ReadFrom)}", virtualMemberMethod, null, [ typeof(ConfigProvider) ]);
-            typeBuilder.DefineMethodOverride(readFrom, IConfigStore_ReadFrom);
-
-            {
-                var il = readFrom.GetILGenerator();
-
-                il.Emit(OpCodes.Ldarg_0);
-                il.Emit(OpCodes.Ldarg_1);
-                il.Emit(OpCodes.Tailcall);
-                il.Emit(OpCodes.Call, Impl.ImplReadFromMethod);
                 il.Emit(OpCodes.Ret);
             }
             #endregion
@@ -708,11 +495,9 @@ namespace IPA.Config.Stores
             var genType = typeBuilder.CreateType();
 
             var parentParam = Expression.Parameter(typeof(IGeneratedStore), "parent");
-            var creatorDel = Expression.Lambda<GeneratedStoreCreator>(
-                Expression.New(ctor, parentParam), parentParam
+            return Expression.Lambda<GeneratedStoreCreator>(
+                Expression.New(genType.GetConstructor([typeof(IGeneratedStore)])!, parentParam), parentParam
             ).Compile();
-
-            return (creatorDel, genType);
         }
     }
 }

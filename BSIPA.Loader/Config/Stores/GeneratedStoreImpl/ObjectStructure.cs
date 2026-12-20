@@ -6,11 +6,8 @@ using IPA.Utilities;
 using IPA.Utilities.Async;
 using System;
 using System.Collections.Generic;
-using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Reflection;
-using System.Text;
-using System.Threading.Tasks;
 
 namespace IPA.Config.Stores
 {
@@ -24,27 +21,10 @@ namespace IPA.Config.Stores
             public bool AllowNull;
             public bool IsVirtual;
             public bool IsField;
-            //[MemberNotNullWhen(true, nameof(NullableWrappedType))]
-            public bool IsNullable { get; set; } // signifies whether this is a Nullable<T>
-
-            //[MemberNotNullWhen(true, nameof(Converter), nameof(ConverterBase))]
             public bool HasConverter { get; set; }
-            public bool IsGenericConverter { get; set; } // used so we can call directly to the generic version if it is
             public Type? Converter;
             public Type? ConverterBase;
-            public Type? ConverterTarget;
             public FieldInfo? ConverterField;
-
-            // invalid for objects with IsNullable false
-            public Type? NullableWrappedType => Nullable.GetUnderlyingType(Type);
-            // invalid for objects with IsNullable false
-            public PropertyInfo Nullable_HasValue => Type.GetProperty(nameof(Nullable<int>.HasValue));
-            // invalid for objects with IsNullable false
-            public PropertyInfo Nullable_Value => Type.GetProperty(nameof(Nullable<int>.Value));
-            // invalid for objects with IsNullable false
-            public ConstructorInfo Nullable_Construct => Type.GetConstructor([ NullableWrappedType ]);
-
-            public Type ConversionType => IsNullable ? NullableWrappedType : Type;
         }
         private static bool IsMethodInvalid(MethodInfo m, Type ret) => !m.IsVirtual || m.ReturnType != ret;
         private static bool ProcessAttributesFor(Type type, ref SerializedMemberInfo member)
@@ -59,13 +39,7 @@ namespace IPA.Config.Stores
             var nonNullables = attrs.Select(o => o as NonNullableAttribute).NonNull();
 
             member.Name = member.Member.Name;
-            member.IsNullable = member.Type.IsGenericType
-                      && member.Type.GetGenericTypeDefinition() == typeof(Nullable<>);
-            member.AllowNull = !nonNullables.Any() && (!member.Type.IsValueType || member.IsNullable);
-
-            var nameAttr = attrs.Select(o => o as SerializedNameAttribute).NonNull().FirstOrDefault();
-            if (nameAttr != null)
-                member.Name = nameAttr.Name;
+            member.AllowNull = !member.Type.IsValueType && !nonNullables.Any();
 
             member.HasConverter = false;
             var converterAttr = attrs.Select(o => o as UseConverterAttribute).NonNull().FirstOrDefault();
@@ -73,11 +47,8 @@ namespace IPA.Config.Stores
             {
                 if (converterAttr.UseDefaultConverterForType)
                     converterAttr = new UseConverterAttribute(Converter.GetDefaultConverterType(member.Type));
-                if (converterAttr.UseDefaultConverterForType)
-                    throw new InvalidOperationException("How did we get here?");
 
                 member.Converter = converterAttr.ConverterType;
-                member.IsGenericConverter = converterAttr.IsGenericConverter;
 
                 if (member.Converter?.GetConstructor(Type.EmptyTypes) == null)
                 {
@@ -98,31 +69,13 @@ namespace IPA.Config.Stores
                 }
 
                 var targetType = converterAttr.ConverterTargetType;
-                if (!member.IsGenericConverter)
-                {
-                    try
-                    {
-                        var conv = (IValueConverter)Activator.CreateInstance(converterAttr.ConverterType);
-                        targetType = conv.Type;
-                    }
-                    catch
-                    {
-                        Logger.Config.Warn($"{type.FullName}'s member {member.Member.Name} requests a converter who's target type could not be determined");
-                        goto endConverterAttr;
-                    }
-                }
                 if (targetType != member.Type)
                 {
                     Logger.Config.Warn($"{type.FullName}'s member {member.Member.Name} requests a converter that is not of the member's type");
                     goto endConverterAttr;
                 }
 
-                member.ConverterTarget = targetType;
-                if (member.IsGenericConverter)
-                    member.ConverterBase = typeof(ValueConverter<>).MakeGenericType(targetType);
-                else
-                    member.ConverterBase = typeof(IValueConverter);
-
+                member.ConverterBase = typeof(ValueConverter<>).MakeGenericType(member.Type);
                 member.HasConverter = true;
             }
         endConverterAttr:

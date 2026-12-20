@@ -140,86 +140,16 @@ namespace IPA.Config.Stores
         private static readonly Type IDisposable_t = typeof(IDisposable);
         private static readonly MethodInfo IDisposable_Dispose = IDisposable_t.GetMethod(nameof(IDisposable.Dispose));
 
-        private static readonly Type Decimal_t = typeof(decimal);
-        private static readonly ConstructorInfo Decimal_FromFloat = Decimal_t.GetConstructor([ typeof(float) ]);
-        private static readonly ConstructorInfo Decimal_FromDouble = Decimal_t.GetConstructor([ typeof(double) ]);
-        private static readonly ConstructorInfo Decimal_FromInt = Decimal_t.GetConstructor([ typeof(int) ]);
-        private static readonly ConstructorInfo Decimal_FromUInt = Decimal_t.GetConstructor([ typeof(uint) ]);
-        private static readonly ConstructorInfo Decimal_FromLong = Decimal_t.GetConstructor([ typeof(long) ]);
-        private static readonly ConstructorInfo Decimal_FromULong = Decimal_t.GetConstructor([ typeof(ulong) ]);
         private static void EmitNumberConvertTo(ILGenerator il, Type to, Type from)
-        { // WARNING: THIS USES THE NO-OVERFLOW OPCODES
+        {
             if (to == from) return;
-            if (to == Decimal_t)
-            {
-                if (from == typeof(float)) il.Emit(OpCodes.Newobj, Decimal_FromFloat);
-                else if (from == typeof(double)) il.Emit(OpCodes.Newobj, Decimal_FromDouble);
-                else if (from == typeof(long)) il.Emit(OpCodes.Newobj, Decimal_FromLong);
-                else if (from == typeof(ulong)) il.Emit(OpCodes.Newobj, Decimal_FromULong);
-                else if (from == typeof(int)) il.Emit(OpCodes.Newobj, Decimal_FromInt);
-                else if (from == typeof(uint)) il.Emit(OpCodes.Newobj, Decimal_FromUInt);
-                else if (from == typeof(IntPtr))
-                {
-                    EmitNumberConvertTo(il, typeof(long), from);
-                    EmitNumberConvertTo(il, to, typeof(long));
-                }
-                else if (from == typeof(UIntPtr))
-                {
-                    EmitNumberConvertTo(il, typeof(ulong), from);
-                    EmitNumberConvertTo(il, to, typeof(ulong));
-                }
-                else
-                { // if the source is anything else, we first convert to int because that can contain all other values
-                    EmitNumberConvertTo(il, typeof(int), from);
-                    EmitNumberConvertTo(il, to, typeof(int));
-                };
-            }
-            else if (from == Decimal_t)
-            {
-                if (to == typeof(IntPtr))
-                {
-                    EmitNumberConvertTo(il, typeof(long), from);
-                    EmitNumberConvertTo(il, to, typeof(long));
-                }
-                else if (to == typeof(UIntPtr))
-                {
-                    EmitNumberConvertTo(il, typeof(ulong), from);
-                    EmitNumberConvertTo(il, to, typeof(ulong));
-                }
-                else
-                {
-                    var method = Decimal_t.GetMethod($"To{to.Name}"); // conveniently, this is the pattern of the to* names
-                    il.Emit(OpCodes.Call, method);
-                }
-            }
-            else if (to == typeof(IntPtr)) il.Emit(OpCodes.Conv_I);
-            else if (to == typeof(UIntPtr)) il.Emit(OpCodes.Conv_U);
-            else if (to == typeof(sbyte)) il.Emit(OpCodes.Conv_I1);
-            else if (to == typeof(byte)) il.Emit(OpCodes.Conv_U1);
-            else if (to == typeof(short)) il.Emit(OpCodes.Conv_I2);
-            else if (to == typeof(ushort)) il.Emit(OpCodes.Conv_U2);
-            else if (to == typeof(int)) il.Emit(OpCodes.Conv_I4);
-            else if (to == typeof(uint)) il.Emit(OpCodes.Conv_U4);
-            else if (to == typeof(long)) il.Emit(OpCodes.Conv_I8);
-            else if (to == typeof(ulong)) il.Emit(OpCodes.Conv_U8);
-            else if (to == typeof(float))
-            {
-                if (from == typeof(byte)
-                 || from == typeof(ushort)
-                 || from == typeof(uint)
-                 || from == typeof(ulong)
-                 || from == typeof(UIntPtr)) il.Emit(OpCodes.Conv_R_Un);
-                il.Emit(OpCodes.Conv_R4);
-            }
-            else if (to == typeof(double))
-            {
-                if (from == typeof(byte)
-                 || from == typeof(ushort)
-                 || from == typeof(uint)
-                 || from == typeof(ulong)
-                 || from == typeof(UIntPtr)) il.Emit(OpCodes.Conv_R_Un);
-                il.Emit(OpCodes.Conv_R8);
-            }
+            if (to == typeof(long) && from == typeof(int)) il.Emit(OpCodes.Conv_I8);
+            else if (to == typeof(int) && from == typeof(long)) il.Emit(OpCodes.Conv_I4);
+            else if (to == typeof(decimal) && from == typeof(float))
+                il.Emit(OpCodes.Newobj, typeof(decimal).GetConstructor([typeof(float)]));
+            else if (to == typeof(float) && from == typeof(decimal))
+                il.Emit(OpCodes.Call, typeof(decimal).GetMethod(nameof(decimal.ToSingle)));
+            else throw new NotSupportedException($"Cannot convert {from} to {to}");
         }
 
         private static void EmitCreateChildGenerated(ILGenerator il, Type childType, Action<ILGenerator> parentobj)
@@ -233,26 +163,11 @@ namespace IPA.Config.Stores
         {
             if (typeof(Value).IsAssignableFrom(valT)) // this is a Value subtype
                 return valT;
-            if (valT == typeof(string)
-             || valT == typeof(char)) return typeof(Text);
+            if (valT == typeof(string)) return typeof(Text);
             if (valT == typeof(bool)) return typeof(Boolean);
-            if (valT == typeof(byte)
-             || valT == typeof(sbyte)
-             || valT == typeof(short)
-             || valT == typeof(ushort)
-             || valT == typeof(int)
-             || valT == typeof(uint)
-             || valT == typeof(long)
-             || valT == typeof(IntPtr)) return typeof(Integer);
-            if (valT == typeof(float)
-             || valT == typeof(double)
-             || valT == typeof(decimal)
-             || valT == typeof(ulong) // ulong gets put into this, because decimal can hold it
-             || valT == typeof(UIntPtr)) return typeof(FloatingPoint);
+            if (valT == typeof(int) || valT == typeof(long)) return typeof(Integer);
+            if (valT == typeof(float) || valT == typeof(decimal)) return typeof(FloatingPoint);
             if (typeof(IEnumerable).IsAssignableFrom(valT)) return typeof(List);
-
-            // TODO: fill this out the rest of the way
-
             return typeof(Map); // default for various objects
         }
     }

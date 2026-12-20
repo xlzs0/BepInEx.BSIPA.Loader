@@ -22,14 +22,12 @@ namespace IPA.Config
         }
 
         private static readonly ConcurrentBag<Config> configs = [];
-        private static readonly AutoResetEvent configsChangedWatcher = new(false);
         private static readonly ConcurrentDictionary<DirectoryInfo, FileSystemWatcher> watchers = new(new DirInfoEqComparer());
         private static readonly ConcurrentDictionary<FileSystemWatcher, ConcurrentBag<Config>> watcherTrackConfigs = new();
-        private static BlockingCollection<IConfigStore> requiresSave = [];
+        private static BlockingCollection<Config> requiresSave = [];
         private static SingleThreadTaskScheduler loadScheduler;
         private static TaskFactory loadFactory;
         private static Thread saveThread;
-        private static Thread legacySaveThread;
 
         private static void TryStartRuntime()
         {
@@ -47,20 +45,13 @@ namespace IPA.Config
                 saveThread = new(SaveThread);
                 saveThread.Start();
             }
-            
-            if (legacySaveThread == null || !legacySaveThread.IsAlive)
-            {
-                legacySaveThread = new(LegacySaveThread);
-                legacySaveThread.Start();
-            }
-
             AppDomain.CurrentDomain.ProcessExit -= ShutdownRuntime;
             AppDomain.CurrentDomain.ProcessExit += ShutdownRuntime;
         }
 
-        internal static void AddRequiresSave(IConfigStore configStore)
+        internal static void AddRequiresSave(Config config)
         {
-            requiresSave?.Add(configStore);
+            requiresSave?.Add(config);
         }
 
         private static void ShutdownRuntime(object sender, EventArgs e)
@@ -78,7 +69,6 @@ namespace IPA.Config
 
                 loadScheduler.Join(); // we can wait for the loads to finish
                 saveThread.Abort(); // eww, but i don't like any of the other potential solutions
-                legacySaveThread.Abort();
 
                 SaveAll();
 
@@ -99,16 +89,7 @@ namespace IPA.Config
 
                 configs.Add(cfg);
             }
-            configsChangedWatcher.Set();
-
-            TryStartRuntime();
-
             AddConfigToWatchers(cfg);
-        }
-
-        public static void ConfigChanged()
-        {
-            configsChangedWatcher.Set();
         }
 
         private static void AddConfigToWatchers(Config config)
@@ -118,13 +99,7 @@ namespace IPA.Config
             { // create the watcher
                 watcher = watchers.GetOrAdd(dir, dir => new FileSystemWatcher(dir.FullName));
 
-                watcher.NotifyFilter =
-                    NotifyFilters.FileName
-                    | NotifyFilters.LastWrite
-                    | NotifyFilters.Size
-                    | NotifyFilters.LastAccess
-                    | NotifyFilters.Attributes
-                    | NotifyFilters.CreationTime;
+                watcher.NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite;
 
                 watcher.Changed += FileChangedEvent;
                 watcher.Created += FileChangedEvent;
@@ -148,32 +123,18 @@ namespace IPA.Config
             return [..watcherTrackConfigs.Keys];
         }
 
-        private static void EnsureWritesSane(Config config)
-        {
-            // compare exchange loop to be sane
-            var writes = config.Writes;
-            while (writes < 0)
-                writes = Interlocked.CompareExchange(ref config.Writes, 0, writes);
-        }
-
         private static void FileChangedEvent(object sender, FileSystemEventArgs e)
         {
             var watcher = sender as FileSystemWatcher;
             if (!watcherTrackConfigs.TryGetValue(watcher, out var bag)) return;
 
             var config = bag.FirstOrDefault(c => c.File.FullName == e.FullPath);
-            if (config != null && Interlocked.Decrement(ref config.Writes) + 1 <= 0)
-            {
-                EnsureWritesSane(config);
-                TriggerFileLoad(config);
-            }
+            if (config != null)
+                loadFactory.StartNew(() => LoadTask(config, true));
         }
 
         public static Task TriggerFileLoad(Config config)
             => loadFactory.StartNew(() => LoadTask(config));
-
-        public static Task TriggerLoadAll()
-            => Task.WhenAll(configs.Select(TriggerFileLoad));
 
         /// <summary>
         /// this is synchronous, unlike <see cref="TriggerFileLoad(Config)"/>
@@ -186,10 +147,8 @@ namespace IPA.Config
             try
             {
                 using var readLock = Synchronization.LockRead(store.WriteSyncObject);
-
-                EnsureWritesSane(config);
-                Interlocked.Increment(ref config.Writes);
-                store.WriteTo(config.configProvider);
+                store.WriteTo(config.File);
+                config.LastWriteUtc = File.GetLastWriteTimeUtc(config.File.FullName);
             }
             catch (ThreadAbortException)
             {
@@ -197,31 +156,30 @@ namespace IPA.Config
             }
             catch (Exception e)
             {
-                Logger.Config.Error($"{nameof(IConfigStore)} for {config.File} errored while writing to disk");
+                Logger.Config.Error($"Error writing config {config.File}");
                 Logger.Config.Error(e);
             }
         }
-
-        /// <summary>
-        /// this is synchronous, unlike <see cref="TriggerLoadAll"/>
-        /// </summary>
         public static void SaveAll()
         {
             foreach (var config in configs)
                 Save(config);
         }
 
-        private static void LoadTask(Config config)
+        private static void LoadTask(Config config, bool fromWatcher = false)
         { // these tasks will always be running in the same thread as each other
             try
             {
                 var store = config.Store;
                 using var writeLock = Synchronization.LockWrite(store.WriteSyncObject);
-                store.ReadFrom(config.configProvider);
+                config.File.Refresh();
+                if (fromWatcher && config.File.LastWriteTimeUtc == config.LastWriteUtc) return;
+                store.ReadFrom(config.File);
+                config.LastWriteUtc = config.File.LastWriteTimeUtc;
             }
             catch (Exception e)
             {
-                Logger.Config.Error($"{nameof(IConfigStore)} for {config.File} errored while reading from the {nameof(IConfigProvider)}");
+                Logger.Config.Error($"Error reading config {config.File}");
                 Logger.Config.Error(e);
             }
         }
@@ -239,7 +197,7 @@ namespace IPA.Config
                 {
                     try
                     {
-                        Save(configs.First((c) => c.Store != null && ReferenceEquals(c.Store.WriteSyncObject, item.WriteSyncObject)));
+                        Save(item);
                     }
                     catch (ThreadAbortException)
                     {
@@ -251,47 +209,6 @@ namespace IPA.Config
                         Logger.Config.Error(e);
                         Thread.Sleep(TimeSpan.FromSeconds(1));
                     }
-                }
-            }
-            catch (ThreadAbortException)
-            {
-                // we got aborted :(
-            }
-        }
-
-        private static void LegacySaveThread()
-        {
-            try
-            {
-                while (true)
-                {
-                    var configArr = configs.Where(c => c.Store?.SyncObject != null).ToArray();
-                    int index = -1;
-                    try
-                    {
-                        var waitHandles = configArr.Select(c => c.Store.SyncObject)
-                                                 .Prepend(configsChangedWatcher)
-                                                 .ToArray();
-                        index = WaitHandle.WaitAny(waitHandles);
-                    }
-                    catch (ThreadAbortException)
-                    {
-                        break;
-                    }
-                    catch (Exception e)
-                    {
-                        Logger.Config.Error($"Error waiting for in-memory updates");
-                        Logger.Config.Error(e);
-                        Thread.Sleep(TimeSpan.FromSeconds(1));
-                    }
-
-                    if (index <= 0)
-                    { // we got a signal that the configs collection changed, loop around, or errored
-                        continue;
-                    }
-
-                    // otherwise, we have a thing that changed in a store
-                    Save(configArr[index - 1]);
                 }
             }
             catch (ThreadAbortException)

@@ -1,7 +1,6 @@
 ﻿#nullable enable
 using IPA.Config.Data;
 using System;
-using System.Linq;
 using System.Reflection.Emit;
 
 namespace IPA.Config.Stores
@@ -9,21 +8,7 @@ namespace IPA.Config.Stores
     internal static partial class GeneratedStoreImpl
     {
         private static bool NeedsCorrection(SerializedMemberInfo member)
-        {
-            if (member.HasConverter) return false;
-            var memberType = member.ConversionType;
-            var expectType = GetExpectedValueTypeForType(memberType);
-
-            if (expectType == typeof(Map)) // TODO: make this slightly saner
-            {
-                if (expectType.IsValueType)
-                { // custom value type
-                    return ReadObjectMembers(memberType).Any(NeedsCorrection);
-                }
-                return true;
-            }
-            return false;
-        }
+            => !member.HasConverter && GetExpectedValueTypeForType(member.Type) == typeof(Map);
 
         // expects start value on stack, exits with final value on stack
         private static void EmitCorrectMember(ILGenerator il, SerializedMemberInfo member, bool shouldLock, bool alwaysNew, LocalAllocator GetLocal,
@@ -33,31 +18,7 @@ namespace IPA.Config.Stores
 
             var endLabel = il.DefineLabel();
 
-            if (member.IsNullable)
-            {
-                using var valueTypeLocal = GetLocal.Allocate(member.Type);
-                var passedNull = il.DefineLabel();
-
-                il.Emit(OpCodes.Stloc, valueTypeLocal);
-                il.Emit(OpCodes.Ldloca, valueTypeLocal);
-                il.Emit(OpCodes.Call, member.Nullable_HasValue.GetGetMethod());
-                il.Emit(OpCodes.Brtrue, passedNull);
-
-                if (member.ConversionType.IsValueType)
-                {
-                    il.Emit(OpCodes.Ldloca, valueTypeLocal);
-                    il.Emit(OpCodes.Initobj, member.Type);
-                }
-                il.Emit(OpCodes.Ldloc, valueTypeLocal);
-                il.Emit(OpCodes.Br, endLabel);
-
-                il.MarkLabel(passedNull);
-
-                il.Emit(OpCodes.Ldloca, valueTypeLocal);
-                il.Emit(OpCodes.Call, member.Nullable_Value.GetGetMethod());
-            }
-
-            var convType = member.ConversionType;
+            var convType = member.Type;
             if (!convType.IsValueType)
             {
                 // currently the only thing for this is where expect == Map, so do generate shit
@@ -113,9 +74,6 @@ namespace IPA.Config.Stores
 
                 il.Emit(OpCodes.Ldloc, valueLocal);
             }
-
-            if (member.IsNullable)
-                il.Emit(OpCodes.Newobj, member.Nullable_Construct);
 
             il.MarkLabel(endLabel);
         }

@@ -2,13 +2,9 @@
 using IPA.Config.Data;
 using IPA.Logging;
 using System;
-using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
-using System.Reflection;
 using System.Reflection.Emit;
-using System.Text;
-using System.Threading.Tasks;
 using Boolean = IPA.Config.Data.Boolean;
 
 namespace IPA.Config.Stores
@@ -37,33 +33,18 @@ namespace IPA.Config.Stores
             il.Emit(OpCodes.Callvirt, IGeneratedStore_Deserialize);
         }
 
-        private static void EmitDeserializeNullable(ILGenerator il, SerializedMemberInfo member, Type expected, LocalAllocator GetLocal,
-            Action<ILGenerator> thisarg, Action<ILGenerator> parentobj)
-        {
-            if (!member.IsNullable) throw new InvalidOperationException("EmitDeserializeNullable called for non-nullable!");
-            thisarg ??= il => il.Emit(OpCodes.Ldarg_0);
-            parentobj ??= thisarg;
-            EmitDeserializeValue(il, member, member.NullableWrappedType, expected, GetLocal, thisarg, parentobj);
-            il.Emit(OpCodes.Newobj, member.Nullable_Construct);
-        }
-
         // top of stack is the Value to deserialize; the type will be as returned from GetExpectedValueTypeForType
         // after, top of stack will be thing to write to field
-        private static void EmitDeserializeValue(ILGenerator il, SerializedMemberInfo member, Type targetType, Type expected, LocalAllocator GetLocal,
+        private static void EmitDeserializeValue(ILGenerator il, SerializedMemberInfo member, Type expected, LocalAllocator GetLocal,
             Action<ILGenerator> thisarg, Action<ILGenerator> parentobj)
         {
+            var targetType = member.Type;
             if (typeof(Value).IsAssignableFrom(targetType)) return; // do nothing
 
             if (expected == typeof(Text))
             {
                 var getter = expected.GetProperty(nameof(Text.Value)).GetGetMethod();
                 il.Emit(OpCodes.Call, getter);
-                if (targetType == typeof(char))
-                {
-                    var strIndex = typeof(string).GetProperty("Chars").GetGetMethod(); // string's indexer is specially named Chars
-                    il.Emit(OpCodes.Ldc_I4_0);
-                    il.Emit(OpCodes.Call, strIndex);
-                }
             }
             else if (expected == typeof(Boolean))
             {
@@ -92,7 +73,7 @@ namespace IPA.Config.Stores
                 {
 
                     using var mapLocal = GetLocal.Allocate(typeof(Map));
-                    using var resultLocal = GetLocal.Allocate(member.IsNullable ? member.Type : targetType);
+                    using var resultLocal = GetLocal.Allocate(targetType);
                     using var valueLocal = GetLocal.Allocate(typeof(Value));
 
                     var structure = ReadObjectMembers(targetType);
@@ -157,7 +138,7 @@ namespace IPA.Config.Stores
         }
 
         private static void EmitDeserializeConverter(ILGenerator il, SerializedMemberInfo member, Label nextLabel, LocalAllocator GetLocal,
-            Action<ILGenerator> thisobj, Action<ILGenerator> parentobj)
+            Action<ILGenerator> parentobj)
         {
             if (!member.HasConverter)
                 throw new InvalidOperationException("EmitDeserializeConverter called for member without converter");
@@ -171,24 +152,7 @@ namespace IPA.Config.Stores
             il.Emit(OpCodes.Ldloc, stlocal);
             parentobj(il);
 
-            if (member.IsGenericConverter)
-            {
-                var fromValueBase = member.ConverterBase?.GetMethod(nameof(ValueConverter<int>.FromValue),
-                    [ typeof(Value), typeof(object) ]);
-                var fromValue = member.Converter?.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
-                    .FirstOrDefault(m => m.GetBaseDefinition() == fromValueBase) ?? fromValueBase;
-                il.Emit(OpCodes.Call, fromValue);
-            }
-            else
-            {
-                var fromValueBase = typeof(IValueConverter).GetMethod(nameof(IValueConverter.FromValue),
-                    [ typeof(Value), typeof(object) ]);
-                var fromValue = member.Converter?.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
-                    .FirstOrDefault(m => m.GetBaseDefinition() == fromValueBase) ?? fromValueBase;
-                il.Emit(OpCodes.Call, fromValue);
-                if (member.Type.IsValueType)
-                    il.Emit(OpCodes.Unbox);
-            }
+            il.Emit(OpCodes.Callvirt, member.ConverterBase!.GetMethod(nameof(ValueConverter<int>.FromValue)));
 
             il.Emit(OpCodes.Stloc, valLocal);
             il.BeginCatchBlock(typeof(Exception));
@@ -206,7 +170,7 @@ namespace IPA.Config.Stores
 
             var implLabel = il.DefineLabel();
             var passedTypeCheck = il.DefineLabel();
-            var expectType = GetExpectedValueTypeForType(member.ConversionType);
+            var expectType = GetExpectedValueTypeForType(member.Type);
 
             il.Emit(OpCodes.Dup);
             il.Emit(OpCodes.Brtrue_S, implLabel); // null check
@@ -216,15 +180,6 @@ namespace IPA.Config.Stores
                 il.Emit(OpCodes.Pop);
                 EmitLogError(il, $"Member {member.Name} ({member.Type}) not nullable", tailcall: false,
                     expected: il => EmitTypeof(il, expectType));
-                il.Emit(OpCodes.Br, nextLabel);
-            }
-            else if (member.IsNullable)
-            {
-                il.Emit(OpCodes.Pop);
-                using var valTLocal = GetLocal.Allocate(member.Type);
-                il.Emit(OpCodes.Ldloca, valTLocal);
-                il.Emit(OpCodes.Initobj, member.Type);
-                EmitStore(il, member, il => il.Emit(OpCodes.Ldloc, valTLocal), thisobj);
                 il.Emit(OpCodes.Br, nextLabel);
             }
             else
@@ -293,9 +248,8 @@ namespace IPA.Config.Stores
             il.MarkLabel(passedTypeCheck);
 
             using var local = GetLocal.Allocate(member.Type);
-            if (member.HasConverter) EmitDeserializeConverter(il, member, nextLabel, GetLocal, thisobj, parentobj);
-            else if (member.IsNullable) EmitDeserializeNullable(il, member, expectType, GetLocal, thisobj, parentobj);
-            else EmitDeserializeValue(il, member, member.Type, expectType, GetLocal, thisobj, parentobj);
+            if (member.HasConverter) EmitDeserializeConverter(il, member, nextLabel, GetLocal, parentobj);
+            else EmitDeserializeValue(il, member, expectType, GetLocal, thisobj, parentobj);
             il.Emit(OpCodes.Stloc, local);
             EmitStore(il, member, il => il.Emit(OpCodes.Ldloc, local), thisobj);
         }

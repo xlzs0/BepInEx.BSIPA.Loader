@@ -4,10 +4,7 @@ using IPA.Logging;
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Reflection;
 using System.Reflection.Emit;
-using System.Text;
-using System.Threading.Tasks;
 using Boolean = IPA.Config.Data.Boolean;
 
 namespace IPA.Config.Stores
@@ -19,23 +16,12 @@ namespace IPA.Config.Stores
         {
             EmitLoad(il, member, thisarg);
 
-            using var valueTypeLocal =
-                member.IsNullable
-                ? GetLocal.Allocate(member.Type)
-                : default;
-
             var endSerialize = il.DefineLabel();
 
             if (member.AllowNull)
             {
                 var passedNull = il.DefineLabel();
 
-                if (member.IsNullable)
-                {
-                    il.Emit(OpCodes.Stloc, valueTypeLocal.Local);
-                    il.Emit(OpCodes.Ldloca, valueTypeLocal.Local);
-                    il.Emit(OpCodes.Call, member.Nullable_HasValue.GetGetMethod());
-                }
                 il.Emit(OpCodes.Brtrue, passedNull);
 
                 il.Emit(OpCodes.Ldnull);
@@ -43,76 +29,31 @@ namespace IPA.Config.Stores
 
                 il.MarkLabel(passedNull);
 
-                if (member.IsNullable)
-                {
-                    if (!member.HasConverter)
-                    {
-                        il.Emit(OpCodes.Ldloca, valueTypeLocal.Local);
-                        il.Emit(OpCodes.Call, member.Nullable_Value.GetGetMethod());
-                    }
-                }
-                else
-                {
-                    EmitLoad(il, member, thisarg);
-                }
+                EmitLoad(il, member, thisarg);
             }
 
-            var memberConversionType = member.ConversionType;
-            var targetType = GetExpectedValueTypeForType(memberConversionType);
+            var targetType = GetExpectedValueTypeForType(member.Type);
             if (member.HasConverter)
             {
-                if (member.IsNullable)
-                {
-                    il.BeginExceptionBlock();
-                    il.Emit(OpCodes.Ldsfld, member.ConverterField);
-                    il.Emit(OpCodes.Ldloc, valueTypeLocal.Local);
-                }
-                else
-                {
-                    using var stlocal = GetLocal.Allocate(memberConversionType);
-
-                    il.Emit(OpCodes.Stloc, stlocal);
-                    il.BeginExceptionBlock();
-                    il.Emit(OpCodes.Ldsfld, member.ConverterField);
-                    il.Emit(OpCodes.Ldloc, stlocal);
-                }
-
-                if (member.IsGenericConverter)
-                {
-                    var toValueBase = member.ConverterBase?.GetMethod(nameof(ValueConverter<int>.ToValue),
-                        [ member.ConverterTarget, typeof(object) ]);
-                    var toValue = member.Converter?.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
-                        .FirstOrDefault(m => m.GetBaseDefinition() == toValueBase) ?? toValueBase;
-                    il.Emit(OpCodes.Ldarg_0);
-                    il.Emit(OpCodes.Call, toValue);
-                }
-                else
-                {
-                    var toValueBase = typeof(IValueConverter).GetMethod(nameof(IValueConverter.ToValue),
-                        [ typeof(object), typeof(object) ]);
-                    var toValue = member.Converter?.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
-                        .FirstOrDefault(m => m.GetBaseDefinition() == toValueBase) ?? toValueBase;
-                    il.Emit(OpCodes.Box);
-                    il.Emit(OpCodes.Ldarg_0);
-                    il.Emit(OpCodes.Call, toValue);
-                }
-
-                il.Emit(OpCodes.Stloc_1);
+                using var input = GetLocal.Allocate(member.Type);
+                using var result = GetLocal.Allocate(typeof(Value));
+                il.Emit(OpCodes.Stloc, input);
+                il.BeginExceptionBlock();
+                il.Emit(OpCodes.Ldsfld, member.ConverterField);
+                il.Emit(OpCodes.Ldloc, input);
+                parentobj(il);
+                il.Emit(OpCodes.Callvirt, member.ConverterBase!.GetMethod(nameof(ValueConverter<int>.ToValue)));
+                il.Emit(OpCodes.Stloc, result);
                 il.BeginCatchBlock(typeof(Exception));
                 EmitWarnException(il, "Error serializing member using converter");
                 il.Emit(OpCodes.Ldnull);
-                il.Emit(OpCodes.Stloc_1);
+                il.Emit(OpCodes.Stloc, result);
                 il.EndExceptionBlock();
-                il.Emit(OpCodes.Ldloc_1);
+                il.Emit(OpCodes.Ldloc, result);
             }
             else if (targetType == typeof(Text))
-            { // only happens when arg is a string or char
+            {
                 var TextCreate = typeof(Value).GetMethod(nameof(Value.Text));
-                if (memberConversionType == typeof(char))
-                {
-                    var strFromChar = typeof(char).GetMethod(nameof(char.ToString), [ typeof(char) ]);
-                    il.Emit(OpCodes.Call, strFromChar);
-                }
                 il.Emit(OpCodes.Call, TextCreate);
             }
             else if (targetType == typeof(Boolean))
@@ -123,13 +64,13 @@ namespace IPA.Config.Stores
             else if (targetType == typeof(Integer))
             {
                 var IntCreate = typeof(Value).GetMethod(nameof(Value.Integer));
-                EmitNumberConvertTo(il, IntCreate.GetParameters()[0].ParameterType, memberConversionType);
+                EmitNumberConvertTo(il, IntCreate.GetParameters()[0].ParameterType, member.Type);
                 il.Emit(OpCodes.Call, IntCreate);
             }
             else if (targetType == typeof(FloatingPoint))
             {
                 var FloatCreate = typeof(Value).GetMethod(nameof(Value.Float));
-                EmitNumberConvertTo(il, FloatCreate.GetParameters()[0].ParameterType, memberConversionType);
+                EmitNumberConvertTo(il, FloatCreate.GetParameters()[0].ParameterType, member.Type);
                 il.Emit(OpCodes.Call, FloatCreate);
             }
             else if (targetType == typeof(List))
@@ -142,7 +83,7 @@ namespace IPA.Config.Stores
             else if (targetType == typeof(Map))
             {
                 // TODO: support other aggregate types
-                if (!memberConversionType.IsValueType)
+                if (!member.Type.IsValueType)
                 {
                     // if it is a reference type, we assume that its a generated type implementing IGeneratedStore
                     var IGeneratedStore_Serialize = typeof(IGeneratedStore).GetMethod(nameof(IGeneratedStore.Serialize));
@@ -173,12 +114,12 @@ namespace IPA.Config.Stores
                 }
                 else
                 { // generate serialization for value types
-                    using var valueLocal = GetLocal.Allocate(memberConversionType);
+                    using var valueLocal = GetLocal.Allocate(member.Type);
 
-                    var structure = ReadObjectMembers(memberConversionType);
+                    var structure = ReadObjectMembers(member.Type);
                     if (!structure.Any())
                     {
-                        Logger.Config.Warn($"Custom value type {memberConversionType.FullName} (when compiling serialization of" +
+                        Logger.Config.Warn($"Custom value type {member.Type.FullName} (when compiling serialization of" +
                             $" {member.Name} on {member.Member.DeclaringType.FullName}) has no accessible members, might need a converter");
                         il.Emit(OpCodes.Pop);
                     }

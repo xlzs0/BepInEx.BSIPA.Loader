@@ -15,7 +15,6 @@ namespace IPA.Utilities.Async
     {
         private readonly Thread runThread = new(ExecuteTasksS);
         private readonly BlockingCollection<Task> tasks = [];
-        private readonly CancellationTokenSource exitTokenSource = new();
 
         /// <summary>
         /// Gets whether or not the underlying thread has been started.
@@ -39,28 +38,6 @@ namespace IPA.Utilities.Async
             ThrowIfDisposed();
 
             runThread.Start(this);
-        }
-
-        /// <summary>
-        /// Terminates the runner thread, and waits for the currently running task to complete.
-        /// </summary>
-        /// <remarks>
-        /// After this method returns, this object has been disposed and is no longer in a valid state.
-        /// </remarks>
-        /// <returns>an <see cref="IEnumerable{T}"/> of <see cref="Task"/>s that did not execute</returns>
-        /// <exception cref="ObjectDisposedException">Thrown if this object has already been disposed.</exception>
-        public IEnumerable<Task> Exit()
-        {
-            ThrowIfDisposed();
-
-            tasks.CompleteAdding();
-            exitTokenSource.Cancel();
-            runThread.Join();
-
-            var retTasks = new List<Task>();
-            retTasks.AddRange(tasks);
-
-            return retTasks;
         }
 
         /// <summary>
@@ -130,20 +107,8 @@ namespace IPA.Utilities.Async
         {
             ThrowIfDisposed();
 
-            var token = exitTokenSource.Token;
-
-            try
-            {
-                // while we are still accepting tasks, and we can pull out a task with an infinite wait duration
-                while (!tasks.IsCompleted && tasks.TryTake(out var task, -1, token))
-                {
-                    TryExecuteTask(task);
-                }
-            }
-            catch (OperationCanceledException)
-            {
-                // TryTake was cancelled, we'll just leave
-            }
+            foreach (var task in tasks.GetConsumingEnumerable())
+                TryExecuteTask(task);
         }
 
         private static void ExecuteTasksS(object param)
@@ -165,7 +130,6 @@ namespace IPA.Utilities.Async
             {
                 if (disposing) 
                 {
-                    exitTokenSource.Dispose();
                     tasks.Dispose();
                 }
 

@@ -43,7 +43,6 @@ namespace IPA.Loader
         }
 
         internal static List<PluginMetadata> PluginsMetadata = [];
-        internal static List<PluginMetadata> DisabledPlugins = [];
 
         private static readonly Regex embeddedTextDescriptionPattern = new(@"#!\[(.+)\]", RegexOptions.Compiled | RegexOptions.Singleline);
 
@@ -170,9 +169,6 @@ namespace IPA.Loader
                             return false;
                         }
 
-                        var rtOptionsValInt = (int)rtOptionsArg.Value; // `int` is the underlying type of RuntimeOptions
-
-                        meta.RuntimeOptions = (RuntimeOptions)rtOptionsValInt;
                         meta.PluginType = type;
                         return true;
                     }
@@ -213,11 +209,7 @@ namespace IPA.Loader
                 {
                     Logger.Loader.Error($"Could not load data for plugin {Path.GetFileName(plugin)}");
                     Logger.Loader.Error(e);
-                    ignoredPlugins.Add(metadata, new IgnoreReason(Reason.Error)
-                    {
-                        ReasonText = "An error occurred loading the data",
-                        Error = e
-                    });
+                    ignoredPlugins[metadata] = $"Error loading plugin metadata: {e.Message}";
                 }
                 finally
                 {
@@ -313,213 +305,56 @@ namespace IPA.Loader
                 }
             }
         }
-    }
 
-    #region Ignore stuff
-    /// <summary>
-    /// An enum that represents several categories of ignore reasons that the loader may encounter.
-    /// </summary>
-    /// <seealso cref="IgnoreReason"/>
-    public enum Reason
-    {
-        /// <summary>
-        /// An error was thrown either loading plugin information from disk, or when initializing the plugin.
-        /// </summary>
-        /// <remarks>
-        /// When this is the set <see cref="Reason"/> in an <see cref="IgnoreReason"/> structure, the member
-        /// <see cref="IgnoreReason.Error"/> will contain the thrown exception.
-        /// </remarks>
-        Error,
-        /// <summary>
-        /// The plugin this reason is associated with has the same ID as another plugin whose information was
-        /// already loaded.
-        /// </summary>
-        /// <remarks>
-        /// When this is the set <see cref="Reason"/> in an <see cref="IgnoreReason"/> structure, the member
-        /// <see cref="IgnoreReason.RelatedTo"/> will contain the metadata of the already loaded plugin.
-        /// </remarks>
-        Duplicate,
-        /// <summary>
-        /// The plugin this reason is associated with conflicts with another already loaded plugin.
-        /// </summary>
-        /// <remarks>
-        /// When this is the set <see cref="Reason"/> in an <see cref="IgnoreReason"/> structure, the member
-        /// <see cref="IgnoreReason.RelatedTo"/> will contain the metadata of the plugin it conflicts with.
-        /// </remarks>
-        Conflict,
-        /// <summary>
-        /// The plugin this reason is associated with is missing a dependency.
-        /// </summary>
-        /// <remarks>
-        /// Since this is only given when a dependency is missing, <see cref="IgnoreReason.RelatedTo"/> will
-        /// not be set.
-        /// </remarks>
-        Dependency,
-        /// <summary>
-        /// The plugin this reason is associated with was released for a game update, but is still considered
-        /// present for the purposes of updating.
-        /// </summary>
-        Released,
-        /// <summary>
-        /// The plugin this reason is associated with was denied from loading by a <see cref="Features.Feature"/>
-        /// that it marks.
-        /// </summary>
-        Feature,
-        /// <summary>
-        /// The plugin this reason is associated with is unsupported.
-        /// </summary>
-        /// <remarks>
-        /// Currently, there is no path in the loader that emits this <see cref="Reason"/>, however there may
-        /// be in the future.
-        /// </remarks>
-        Unsupported,
-        /// <summary>
-        /// One of the files that a plugin declared in its manifest is missing.
-        /// </summary>
-        MissingFiles
-    }
-    /// <summary>
-    /// A structure describing the reason that a plugin was ignored.
-    /// </summary>
-    public struct IgnoreReason(Reason reason, string? reasonText = null, Exception? error = null, PluginMetadata? relatedTo = null) : IEquatable<IgnoreReason>
-    {
-        /// <summary>
-        /// Gets the ignore reason, as represented by the <see cref="Loader.Reason"/> enum.
-        /// </summary>
-        public Reason Reason { get; } = reason;
-        /// <summary>
-        /// Gets the textual description of the particular ignore reason. This will typically
-        /// include details about why the plugin was ignored, if it is present.
-        /// </summary>
-        public string? ReasonText { get; internal set; } = reasonText;
-        /// <summary>
-        /// Gets the <see cref="Exception"/> that caused this plugin to be ignored, if any.
-        /// </summary>
-        public Exception? Error { get; internal set; } = error;
-        /// <summary>
-        /// Gets the metadata of the plugin that this ignore was related to, if any.
-        /// </summary>
-        public PluginMetadata? RelatedTo { get; internal set; } = relatedTo;
-        /// <summary>
-        /// Initializes an <see cref="IgnoreReason"/> with the provided data.
-        /// </summary>
-        /// <param name="reason">the <see cref="Loader.Reason"/> enum value that describes this reason</param>
-        /// <param name="reasonText">the textual description of this ignore reason, if any</param>
-        /// <param name="error">the <see cref="Exception"/> that caused this <see cref="IgnoreReason"/>, if any</param>
-        /// <param name="relatedTo">the <see cref="PluginMetadata"/> this reason is related to, if any</param>
-
-        /// <inheritdoc/>
-        public readonly override bool Equals(object obj)
-            => obj is IgnoreReason ir && Equals(ir);
-        /// <summary>
-        /// Compares this <see cref="IgnoreReason"/> with <paramref name="other"/> for equality.
-        /// </summary>
-        /// <param name="other">the reason to compare to</param>
-        /// <returns><see langword="true"/> if the two reasons compare equal, <see langword="false"/> otherwise</returns>
-        public readonly bool Equals(IgnoreReason other)
-            => Reason == other.Reason && ReasonText == other.ReasonText
-            && Error == other.Error && RelatedTo == other.RelatedTo;
-
-        /// <inheritdoc/>
-        public readonly override int GetHashCode()
-        {
-            int hashCode = 778404373;
-            hashCode = (hashCode * -1521134295) + Reason.GetHashCode();
-            hashCode = (hashCode * -1521134295) + ReasonText?.GetHashCode() ?? 0;
-            hashCode = (hashCode * -1521134295) + Error?.GetHashCode() ?? 0;
-            hashCode = (hashCode * -1521134295) + RelatedTo?.GetHashCode() ?? 0;
-            return hashCode;
-        }
-
-        /// <summary>
-        /// Checks if two <see cref="IgnoreReason"/>s are equal.
-        /// </summary>
-        /// <param name="left">the first <see cref="IgnoreReason"/> to compare</param>
-        /// <param name="right">the second <see cref="IgnoreReason"/> to compare</param>
-        /// <returns><see langword="true"/> if the two reasons compare equal, <see langword="false"/> otherwise</returns>
-        public static bool operator ==(IgnoreReason left, IgnoreReason right)
-            => left.Equals(right);
-
-        /// <summary>
-        /// Checks if two <see cref="IgnoreReason"/>s are not equal.
-        /// </summary>
-        /// <param name="left">the first <see cref="IgnoreReason"/> to compare</param>
-        /// <param name="right">the second <see cref="IgnoreReason"/> to compare</param>
-        /// <returns><see langword="true"/> if the two reasons are not equal, <see langword="false"/> otherwise</returns>
-        public static bool operator !=(IgnoreReason left, IgnoreReason right)
-            => !(left == right);
-    }
-    #endregion
-
-    internal partial class PluginLoader
-    {
-        // keep track of these for the updater; it should still be able to update mods not loaded
-        // the thing -> the reason
-        internal static Dictionary<PluginMetadata, IgnoreReason> ignoredPlugins = [];
+        private static readonly Dictionary<PluginMetadata, string> ignoredPlugins = [];
 
         internal static void DoOrderResolution()
         {
-#if DEBUG
-            // print starting order
-            Logger.Loader.Debug(string.Join(", ", PluginsMetadata.StrJP()));
-#endif
-
             PluginsMetadata.Sort((a, b) => b.HVersion.CompareTo(a.HVersion));
 
-#if DEBUG
-            // print base resolution order
-            Logger.Loader.Debug(string.Join(", ", PluginsMetadata.StrJP()));
-#endif
-
-            var metadataCache = new Dictionary<string, (PluginMetadata Meta, bool Enabled)>(PluginsMetadata.Count);
+            var metadataCache = new Dictionary<string, PluginMetadata>(PluginsMetadata.Count);
             var pluginsToProcess = new List<PluginMetadata>(PluginsMetadata.Count);
-
-            var disabledPlugins = new List<PluginMetadata>();
 
             // build metadata cache
             foreach (var meta in PluginsMetadata)
             {
-                if (!metadataCache.TryGetValue(meta.Id, out var existing))
+                if (!metadataCache.ContainsKey(meta.Id))
                 {
-                    metadataCache.Add(meta.Id, (meta, true));
+                    metadataCache.Add(meta.Id, meta);
                     pluginsToProcess.Add(meta);
                 }
                 else
                 {
                     Logger.Loader.Warn($"Found duplicates of {meta.Id}, using newest");
-                    ignoredPlugins.Add(meta, new(Reason.Duplicate)
-                    {
-                        ReasonText = $"Duplicate entry of same ID ({meta.Id})",
-                        RelatedTo = existing.Meta
-                    });
+                    ignoredPlugins[meta] = $"Duplicate entry of same ID ({meta.Id})";
                 }
             }
 
             // preprocess LoadBefore into LoadAfter
-            foreach (var (_, (meta, _)) in metadataCache)
-            { // we iterate the metadata cache because it contains both disabled and enabled plugins
+            foreach (var meta in metadataCache.Values)
+            {
                 var loadBefore = meta.Manifest.LoadBefore;
                 foreach (var id in loadBefore)
                 {
                     if (metadataCache.TryGetValue(id, out var plugin))
                     {
                         // if the id exists in our metadata cache, make sure it knows to load after the plugin in kvp
-                        _ = plugin.Meta.LoadsAfter.Add(meta);
+                        _ = plugin.LoadsAfter.Add(meta);
                     }
                 }
             }
 
             // preprocess conflicts to be mutual
-            foreach (var (_, (meta, _)) in metadataCache)
+            foreach (var meta in metadataCache.Values)
             {
                 foreach (var (id, range) in meta.Manifest.Conflicts)
                 {
                     if (metadataCache.TryGetValue(id, out var plugin)
-                        && range.Matches(plugin.Meta.HVersion))
+                        && range.Matches(plugin.HVersion))
                     {
                         // make sure that there's a mutual dependency
                         var targetRange = VersionRange.ForVersion(meta.HVersion);
-                        var targetConflicts = plugin.Meta.Manifest.Conflicts;
+                        var targetConflicts = plugin.Manifest.Conflicts;
                         if (!targetConflicts.TryGetValue(meta.Id, out var realRange))
                         {
                             // there's not already a listed conflict
@@ -535,76 +370,37 @@ namespace IPA.Loader
                 }
             }
 
-            var loadedPlugins = new Dictionary<string, (PluginMetadata Meta, bool Disabled, bool Ignored)>();
+            var loadedPlugins = new Dictionary<string, PluginMetadata>();
             var outputOrder = new List<PluginMetadata>(PluginsMetadata.Count);
             var isProcessing = new HashSet<PluginMetadata>();
 
             {
-                bool TryResolveId(string id, out PluginMetadata meta, out bool disabled, out bool ignored, bool partial = false)
+                bool TryResolveId(string id, out PluginMetadata meta, bool partial = false)
                 {
-                    meta = null;
-                    disabled = false;
-                    ignored = true;
-                    Logger.Loader.Trace($"Trying to resolve plugin '{id}' partial:{partial}");
-                    if (loadedPlugins.TryGetValue(id, out var foundMeta))
-                    {
-                        meta = foundMeta.Meta;
-                        disabled = foundMeta.Disabled;
-                        ignored = foundMeta.Ignored;
-                        Logger.Loader.Trace($"- Found already processed");
+                    if (loadedPlugins.TryGetValue(id, out meta))
                         return true;
-                    }
-                    if (metadataCache.TryGetValue(id, out var plugin))
+                    if (partial || !metadataCache.TryGetValue(id, out meta))
+                        return false;
+
+                    try
                     {
-                        Logger.Loader.Trace($"- In metadata cache");
-                        if (partial)
-                        {
-                            Logger.Loader.Trace($"  - but requested in a partial lookup");
-                            return false;
-                        }
-
-                        disabled = !plugin.Enabled;
-                        meta = plugin.Meta;
-                        ignored = false;
-                        if (!disabled)
-                        {
-                            try
-                            {
-                                Resolve(plugin.Meta, ref disabled, out ignored);
-                            }
-                            catch (Exception e)
-                            {
-                                if (e is not DependencyResolutionLoopException)
-                                {
-                                    Logger.Loader.Error($"While performing load order resolution for {id}:");
-                                    Logger.Loader.Error(e);
-                                }
-
-                                if (!ignored)
-                                {
-                                    ignoredPlugins.Add(plugin.Meta, new(Reason.Error)
-                                    {
-                                        Error = e
-                                    });
-                                }
-
-                                ignored = true;
-                            }
-                        }
-
-                        if (!loadedPlugins.ContainsKey(id))
-                        {
-                            // this condition is specifically for when we fail resolution because of a graph loop
-                            Logger.Loader.Trace($"- '{id}' resolved as ignored:{ignored},disabled:{disabled}");
-                            loadedPlugins.Add(id, (plugin.Meta, disabled, ignored));
-                        }
-                        return true;
+                        Resolve(meta);
                     }
-                    Logger.Loader.Trace($"- Not found");
-                    return false;
+                    catch (Exception e)
+                    {
+                        if (e is not DependencyResolutionLoopException)
+                        {
+                            Logger.Loader.Error($"While performing load order resolution for {id}:");
+                            Logger.Loader.Error(e);
+                        }
+                        ignoredPlugins[meta] = e.Message;
+                    }
+
+                    loadedPlugins[id] = meta;
+                    return true;
                 }
 
-                void Resolve(PluginMetadata plugin, ref bool disabled, out bool ignored)
+                void Resolve(PluginMetadata plugin)
                 {
                     Logger.Loader.Trace($">Resolving '{plugin.Name}'");
 
@@ -618,22 +414,14 @@ namespace IPA.Loader
                     isProcessing.Add(plugin);
                     using var _removeProcessing = Utils.ScopeGuard(() => isProcessing.Remove(plugin));
 
-                    // if this method is being called, this is the first and only time that it has been called for this plugin.
-
-                    ignored = false;
-
                     // perform file existence check before attempting to load dependencies
                     foreach (var file in plugin.AssociatedFiles)
                     {
                         if (!file.Exists)
                         {
-                            ignoredPlugins.Add(plugin, new IgnoreReason(Reason.MissingFiles)
-                            {
-                                ReasonText = $"File {Utils.GetRelativePath(file.FullName, UnityGame.InstallPath)} does not exist"
-                            });
+                            ignoredPlugins[plugin] = $"File {Utils.GetRelativePath(file.FullName, UnityGame.InstallPath)} does not exist";
                             Logger.Loader.Warn($"File {Utils.GetRelativePath(file.FullName, UnityGame.InstallPath)}" +
                                 $" (declared by '{plugin.Name}') does not exist! Mod installation is incomplete, not loading it.");
-                            ignored = true;
                             return;
                         }
                     }
@@ -645,37 +433,20 @@ namespace IPA.Loader
                         if (id == SelfMeta.Id)
                             dependsOnSelf = true;
 
-                        if (!TryResolveId(id, out var depMeta, out var depDisabled, out var depIgnored)
+                        if (!TryResolveId(id, out var depMeta)
                             || !range.Matches(depMeta.HVersion))
                         {
                             Logger.Loader.Warn($"'{plugin.Id}' is missing dependency '{id}@{range}'; ignoring");
-                            ignoredPlugins.Add(plugin, new(Reason.Dependency)
-                            {
-                                ReasonText = $"Dependency '{id}@{range}' not found",
-                            });
-                            ignored = true;
+                            ignoredPlugins[plugin] = $"Dependency '{id}@{range}' not found";
                             return;
                         }
                         // make a point to propagate ignored
-                        if (depIgnored)
+                        if (ignoredPlugins.ContainsKey(depMeta))
                         {
                             Logger.Loader.Warn($"Dependency '{id}' for '{plugin.Id}' previously ignored; ignoring '{plugin.Id}'");
-                            ignoredPlugins.Add(plugin, new(Reason.Dependency)
-                            {
-                                ReasonText = $"Dependency '{id}' ignored",
-                                RelatedTo = depMeta
-                            });
-                            ignored = true;
+                            ignoredPlugins[plugin] = $"Dependency '{id}' ignored";
                             return;
                         }
-                        // make a point to propagate disabled
-                        if (depDisabled)
-                        {
-                            Logger.Loader.Warn($"Dependency '{id}' for '{plugin.Id}' disabled; disabling");
-                            disabledPlugins.Add(plugin);
-                            disabled = true;
-                        }
-
                         // we found our dep, lets save the metadata and keep going
                         _ = plugin.Dependencies.Add(depMeta);
                     }
@@ -684,35 +455,19 @@ namespace IPA.Loader
                     if (!dependsOnSelf && !plugin.IsSelf && !plugin.IsBare)
                     {
                         Logger.Loader.Warn($"Plugin '{plugin.Id}' does not depend on any particular loader version; assuming its incompatible");
-                        ignoredPlugins.Add(plugin, new(Reason.Dependency)
-                        {
-                            ReasonText = "Does not depend on any loader version, so it is assumed to be incompatible",
-                            RelatedTo = SelfMeta
-                        });
-                        ignored = true;
+                        ignoredPlugins[plugin] = "Does not depend on any loader version, so it is assumed to be incompatible";
                         return;
                     }
-
-                    // exit early if we've decided we need to be disabled
-                    if (disabled)
-                        return;
 
                     // handle LoadsAfter populated by Features processing
                     foreach (var loadAfter in plugin.LoadsAfter)
-                    {
-                        if (TryResolveId(loadAfter.Id, out _, out _, out _))
-                        {
-                            // do nothing, because the plugin is already in the LoadsAfter set
-                        }
-                    }
+                        TryResolveId(loadAfter.Id, out _);
 
                     // then handle loadafters
                     foreach (var id in plugin.Manifest.LoadAfter)
                     {
-                        if (TryResolveId(id, out var meta, out var depDisabled, out var depIgnored))
+                        if (TryResolveId(id, out var meta))
                         {
-                            // we only want to make sure to loadafter if its not ignored
-                            // if its disabled, we still wanna track it where possible
                             _ = plugin.LoadsAfter.Add(meta);
                         }
                     }
@@ -722,17 +477,11 @@ namespace IPA.Loader
                     {
                         Logger.Loader.Trace($">- Checking conflict '{id}' {range}");
                         // this lookup must be partial to prevent loadBefore/conflictsWith from creating a recursion loop
-                        if (TryResolveId(id, out var meta, out var conflDisabled, out var conflIgnored, partial: true)
-                            && range.Matches(meta.HVersion)
-                            && !conflIgnored && !conflDisabled) // the conflict is only *actually* a problem if it is both not ignored and not disabled
+                        if (TryResolveId(id, out var meta, partial: true)
+                            && range.Matches(meta.HVersion) && !ignoredPlugins.ContainsKey(meta))
                         {
                             Logger.Loader.Warn($"Plugin '{plugin.Id}' conflicts with {meta.Id}@{meta.HVersion}; ignoring '{plugin.Id}'");
-                            ignoredPlugins.Add(plugin, new(Reason.Conflict)
-                            {
-                                ReasonText = $"Conflicts with {meta.Id}@{meta.HVersion}",
-                                RelatedTo = meta
-                            });
-                            ignored = true;
+                            ignoredPlugins[plugin] = $"Conflicts with {meta.Id}@{meta.HVersion}";
                             return;
                         }
                     }
@@ -754,12 +503,11 @@ namespace IPA.Loader
                 // run TryResolveId over every plugin, which recursively calculates load order
                 foreach (var plugin in pluginsToProcess)
                 {
-                    _ = TryResolveId(plugin.Id, out _, out _, out _);
+                    TryResolveId(plugin.Id, out _);
                 }
                 // by this point, outputOrder contains the full load order
             }
 
-            DisabledPlugins = disabledPlugins;
             PluginsMetadata = outputOrder;
         }
 
@@ -811,30 +559,6 @@ namespace IPA.Loader
             }
         }
 
-        internal static void ReleaseAll(bool full = false)
-        {
-            if (full)
-            {
-                ignoredPlugins = [];
-            }
-            else
-            {
-                foreach (var m in PluginsMetadata)
-                    ignoredPlugins.Add(m, new IgnoreReason(Reason.Released));
-                foreach (var m in ignoredPlugins.Keys)
-                { // clean them up so we can still use the metadata for updates
-                    m.InternalFeatures.Clear();
-                    m.PluginType = null;
-                    m.Assembly = null!;
-                }
-            }
-            PluginsMetadata = [];
-            DisabledPlugins = [];
-            Feature.Reset();
-            GC.Collect();
-            GC.WaitForPendingFinalizers();
-        }
-
         internal static void Load(PluginMetadata meta)
         {
             if (meta is { Assembly: null, PluginType: not null })
@@ -853,25 +577,9 @@ namespace IPA.Loader
             {
                 if (alreadyLoaded.Contains(dep)) continue;
 
-                // otherwise...
-
-                if (ignoredPlugins.TryGetValue(dep, out var reason))
-                { // was added to the ignore list
-                    ignoredPlugins.Add(meta, new IgnoreReason(Reason.Dependency)
-                    {
-                        ReasonText = $"Dependency was ignored at load time: {reason.ReasonText}",
-                        RelatedTo = dep
-                    });
-                }
-                else
-                { // was not added to ignore list
-                    ignoredPlugins.Add(meta, new IgnoreReason(Reason.Dependency)
-                    {
-                        ReasonText = $"Dependency was not already loaded at load time, but was also not ignored",
-                        RelatedTo = dep
-                    });
-                }
-
+                ignoredPlugins[meta] = ignoredPlugins.TryGetValue(dep, out var reason)
+                    ? $"Dependency was ignored at load time: {reason}"
+                    : $"Dependency {dep.Id} was not loaded";
                 return null;
             }
 
@@ -919,11 +627,7 @@ namespace IPA.Loader
             {
                 Logger.Loader.Error($"Could not init plugin {meta.Name}");
                 Logger.Loader.Error(e);
-                ignoredPlugins.Add(meta, new IgnoreReason(Reason.Error)
-                {
-                    ReasonText = "Error occurred while initializing",
-                    Error = e
-                });
+                ignoredPlugins[meta] = $"Error occurred while initializing: {e.Message}";
                 return null;
             }
 
@@ -961,8 +665,6 @@ namespace IPA.Loader
 
         internal static List<PluginExecutor> LoadPlugins()
         {
-            DisabledPlugins.ForEach(Load); // make sure they get loaded into memory so their metadata and stuff can be read more easily
-
             var loaded = new HashSet<PluginMetadata>();
             var list = new List<PluginExecutor>();
             foreach (var meta in PluginsMetadata)

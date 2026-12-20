@@ -1,19 +1,9 @@
 ﻿#nullable enable
 using IPA.Config.Stores.Converters;
 using System;
-using System.ComponentModel;
-using System.Diagnostics.CodeAnalysis;
-using System.Linq;
 
 namespace IPA.Config.Stores.Attributes
 {
-    /// <summary>
-    /// Indicates that the generated subclass of the attribute's target should implement <see cref="INotifyPropertyChanged"/>.
-    /// If the type this is applied to already inherits it, this is implied.
-    /// </summary>
-    [AttributeUsage(AttributeTargets.Class, AllowMultiple = false, Inherited = true)]
-    public sealed class NotifyPropertyChangesAttribute : Attribute { }
-
     /// <summary>
     /// Causes a field or property in an object being wrapped by <see cref="GeneratedStore.Generated{T}(Config, bool)"/> to be
     /// ignored during serialization and deserialization.
@@ -54,12 +44,6 @@ namespace IPA.Config.Stores.Attributes
         public Type? ConverterTargetType { get; }
 
         /// <summary>
-        /// Gets whether or not this converter is a generic <see cref="ValueConverter{T}"/>.
-        /// </summary>
-        //[MemberNotNullWhen(true, nameof(ConverterTargetType))]
-        public bool IsGenericConverter => ConverterTargetType is not null;
-
-        /// <summary>
         /// Creates a new <see cref="UseConverterAttribute"/> specifying to use the default converter type for the target member.
         /// </summary>
         public UseConverterAttribute()
@@ -77,63 +61,15 @@ namespace IPA.Config.Stores.Attributes
             UseDefaultConverterForType = false;
             ConverterType = converterType;
 
-            if (converterType.IsValueType)
-                throw new ArgumentException("Type is not a value converter!");
+            for (var baseType = converterType.BaseType; baseType != null; baseType = baseType.BaseType)
+            {
+                if (!baseType.IsGenericType || baseType.GetGenericTypeDefinition() != typeof(ValueConverter<>))
+                    continue;
 
-            var baseT = ConverterType.BaseType;
-            while (baseT != typeof(object) &&
-                (!baseT.IsGenericType || baseT.GetGenericTypeDefinition() != typeof(ValueConverter<>)))
-                baseT = baseT.BaseType;
-            if (baseT == typeof(object)) ConverterTargetType = null;
-            else ConverterTargetType = baseT.GetGenericArguments()[0];
-
-            var implInterface = ConverterType.GetInterfaces().Contains(typeof(IValueConverter));
-
-            if (ConverterTargetType == null && !implInterface) throw new ArgumentException("Type is not a value converter!");
+                ConverterTargetType = baseType.GetGenericArguments()[0];
+                return;
+            }
+            throw new ArgumentException("Type is not a value converter", nameof(converterType));
         }
-    }
-
-    /// <summary>
-    /// Specifies a name for the serialized field or property in an object being wrapped by
-    /// <see cref="GeneratedStore.Generated{T}(Config, bool)"/> that is different from the member name itself.
-    /// </summary>
-    /// <example>
-    /// <para>
-    /// When serializing the following object, we might get the JSON that follows.
-    /// <code>
-    /// public class PluginConfig
-    /// {
-    ///     public virtual bool BooleanField { get; set; } = true;
-    /// }
-    /// </code>
-    /// <code>
-    /// {
-    ///     "BooleanField": true
-    /// }
-    /// </code>
-    /// </para>
-    /// <para>
-    /// However, if we were to add a <see cref="SerializedNameAttribute"/> to that field, we would get the following.
-    /// <code>
-    /// public class PluginConfig
-    /// {
-    ///     [SerializedName("bool")]
-    ///     public virtual bool BooleanField { get; set; } = true;
-    /// }
-    /// </code>
-    /// <code>
-    /// {
-    ///     "bool": true
-    /// }
-    /// </code>
-    /// </para>
-    /// </example>
-    [AttributeUsage(AttributeTargets.Field | AttributeTargets.Property, AllowMultiple = false, Inherited = true)]
-    public sealed class SerializedNameAttribute(string name) : Attribute
-    {
-        /// <summary>
-        /// Gets the name to replace the member name with.
-        /// </summary>
-        public string Name { get; private set; } = name;
     }
 }

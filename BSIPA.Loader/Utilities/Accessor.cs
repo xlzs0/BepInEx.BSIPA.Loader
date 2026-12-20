@@ -1,6 +1,5 @@
 ﻿using IPA.Utilities.Async;
 using System;
-using System.Linq;
 using System.Reflection;
 using System.Reflection.Emit;
 
@@ -257,64 +256,6 @@ namespace IPA.Utilities
         /// <seealso cref="Set(ref T, string, U)"/>
         /// <seealso cref="GetSetter(string)"/>
         public static void Set(T obj, string name, U val) => GetSetter(name)(ref obj, val);
-    }
-
-    internal class AccessorDelegateInfo<TDelegate> where TDelegate : Delegate
-    {
-        public static readonly Type Type = typeof(TDelegate);
-        public static readonly MethodInfo Invoke = Type.GetMethod("Invoke");
-        public static readonly ParameterInfo[] Parameters = Invoke.GetParameters();
-    }
-
-    /// <summary>
-    /// A type containing utilities for calling non-public methods on an object.
-    /// </summary>
-    /// <typeparam name="T">the type to find the methods on</typeparam>
-    /// <typeparam name="TDelegate">the delegate type to create, and to use as a signature to search for</typeparam>
-    public static class MethodAccessor<T, TDelegate> where TDelegate : Delegate
-    {
-        static MethodAccessor()
-        {
-            // ensure that first argument of delegate type is valid
-            var firstArg = AccessorDelegateInfo<TDelegate>.Parameters.First();
-            var firstType = firstArg.ParameterType;
-
-            if (typeof(T).IsValueType)
-            {
-                if (!firstType.IsByRef)
-                    throw new InvalidOperationException("First parameter of a method accessor to a value type is not byref");
-                else
-                    firstType = firstType.GetElementType(); // get the non-byref type to check compatability
-            }
-
-            if (!typeof(T).IsAssignableFrom(firstType))
-                throw new InvalidOperationException("First parameter of a method accessor is not assignable to the method owning type");
-        }
-
-        private static TDelegate MakeDelegate(string name)
-        {
-            var delParams = AccessorDelegateInfo<TDelegate>.Parameters;
-            var method = typeof(T).GetMethod(name, BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly,
-                null, delParams.Skip(1).Select(p => p.ParameterType).ToArray(), []) ?? throw new MissingMethodException(typeof(T).FullName, name);
-
-            var retType = AccessorDelegateInfo<TDelegate>.Invoke.ReturnType;
-            if (!retType.IsAssignableFrom(method.ReturnType))
-                throw new ArgumentException($"The method found returns a type incompatable with the return type of {typeof(TDelegate)}");
-
-            return (TDelegate)Delegate.CreateDelegate(AccessorDelegateInfo<TDelegate>.Type, method, true);
-        }
-
-        private static readonly SingleCreationValueCache<string, TDelegate> methods = new();
-
-        /// <summary>
-        /// Gets a delegate to the named method with the signature specified by <typeparamref name="TDelegate"/>.
-        /// </summary>
-        /// <param name="name">the name of the method to get</param>
-        /// <returns>a delegate that can call the specified method</returns>
-        /// <exception cref="MissingMethodException">if <paramref name="name"/> does not represent the name of a method with the given signature</exception>
-        /// <exception cref="ArgumentException">if the method found returns a type incompatable with the return type of <typeparamref name="TDelegate"/></exception>
-        public static TDelegate GetDelegate(string name)
-            => methods.GetOrAdd(name, MakeDelegate);
     }
 
 }

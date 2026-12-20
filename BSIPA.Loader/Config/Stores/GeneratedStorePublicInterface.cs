@@ -21,11 +21,6 @@ namespace IPA.Config.Stores
         /// </summary>
         public const string AssemblyVisibilityTarget = GeneratedStoreImpl.GeneratedAssemblyName;
 
-        /// <summary>
-        /// Creates a generated <see cref="IConfigStore"/> of type <typeparamref name="T"/>, registers it to
-        /// the <see cref="Config"/> object, and returns it. This also forces a synchronous config load via
-        /// <see cref="Config.LoadSync"/> if <paramref name="loadSync"/> is <see langword="true"/>.
-        /// </summary>
         /// <remarks>
         /// <para>
         /// <typeparamref name="T"/> must be a public non-<see langword="sealed"/> class.
@@ -70,20 +65,14 @@ namespace IPA.Config.Stores
         /// <see cref="IDisposable.Dispose"/> called <i>after</i> <c>Changed()</c> is called, but <i>before</i> the write lock is released.
         /// Unless you have a very good reason to use the nested <see cref="IDisposable"/>, avoid it.
         /// </para>
-        /// <para>
-        /// If <typeparamref name="T"/> is marked with <see cref="NotifyPropertyChangesAttribute"/>, the resulting object will implement
-        /// <see cref="INotifyPropertyChanged"/>. Similarly, if <typeparamref name="T"/> implements <see cref="INotifyPropertyChanged"/>,
-        /// the resulting object will implement it and notify it too.
-        /// </para>
         /// </remarks>
         /// <typeparam name="T">the type to wrap</typeparam>
         /// <param name="cfg">the <see cref="Config"/> to register to</param>
         /// <param name="loadSync">whether to synchronously load the content, or trigger an async load</param>
-        /// <returns>a generated instance of <typeparamref name="T"/> as a special <see cref="IConfigStore"/></returns>
         public static T Generated<T>(this Config cfg, bool loadSync = true) where T : class
         {
             var ret = GeneratedStoreImpl.Create<T>();
-            cfg.SetStore(ret as IConfigStore);
+            cfg.SetStore(((GeneratedStoreImpl.IGeneratedStore)ret).Impl);
             if (loadSync)
                 cfg.LoadSync();
             else
